@@ -49,6 +49,12 @@ public final class RtMaterialRegistry {
     public static final int FEATURE_STOCHASTIC_ALPHA = 16;
     public static final int FEATURE_SNOW = 1 << 15;
     public static final int FEATURE_ORE_EMISSION = 1 << 23;
+    /**
+     * Two-bit {@link RtMaterials#coloredLightKind}. Shares bits with the authored emission strength (8-15), so it
+     * only exists in headers without FEATURE_OVERRIDE_EMISSION: a pack's own emission rule wins.
+     */
+    public static final int COLORED_LIGHT_SHIFT = 13;
+    public static final int COLORED_LIGHT_MASK = 3 << COLORED_LIGHT_SHIFT;
     private static final int EMISSION_STRENGTH_SHIFT = 8;
     private static final int EMISSION_STRENGTH_MASK = 255;
     private static final float MAX_OVERRIDE_EMISSION_STRENGTH = 4.0f;
@@ -177,6 +183,7 @@ public final class RtMaterialRegistry {
             if(lightName.equals("minecraft:block/torch") || lightName.equals("minecraft:block/lantern")
                 || lightName.startsWith("minecraft:block/fire_") || lightName.equals("minecraft:block/campfire_fire"))baseFeatures|=128;
             if(lightName.equals("minecraft:block/redstone_torch") || lightName.equals("minecraft:block/redstone_torch_off"))baseFeatures|=65536;
+            baseFeatures |= RtMaterials.coloredLightKind(lightName) << COLORED_LIGHT_SHIFT;
             SpriteStats stats = spriteStats.getOrDefault(sprite, SpriteStats.NEUTRAL);
 
             // The first sprite-wide (block == null) rule owns this sprite for every state, so its variants
@@ -239,6 +246,7 @@ public final class RtMaterialRegistry {
             RtBlockMaterials.Entry entry = entriesByResource.get(name);
             int features = (entry.features() & (FEATURE_SPEC | FEATURE_NORMAL)) | PortalMaterials.flags(name.toString());
             if (RtMaterials.oreSprite(name.toString())) features |= FEATURE_ORE_EMISSION;
+            features |= RtMaterials.coloredLightKind(name.toString()) << COLORED_LIGHT_SHIFT;
             RtMaterialDesc desc = compileEntityDesc(features, false, entry.emissionSummary());
             for (RtMaterialOverrides.Rule rule : overrides.rules()) {
                 if (!rule.matchesEntity(name)) continue;
@@ -672,7 +680,7 @@ public final class RtMaterialRegistry {
         if ((desc.features() & FEATURE_OVERRIDE_EMISSION) != 0) {
             int strength = Math.round(Math.min(MAX_OVERRIDE_EMISSION_STRENGTH, desc.emissionStrength())
                     * (EMISSION_STRENGTH_MASK / MAX_OVERRIDE_EMISSION_STRENGTH));
-            packedFeatures |= strength << EMISSION_STRENGTH_SHIFT;
+            packedFeatures = (packedFeatures & ~COLORED_LIGHT_MASK) | strength << EMISSION_STRENGTH_SHIFT;
         }
         return new MaterialHeaderData(desc.model(), packedFeatures, entry.pageIndex(), 0,
                 new Float4(entry.materialU(), entry.materialV(), entry.materialDu(), entry.materialDv()),

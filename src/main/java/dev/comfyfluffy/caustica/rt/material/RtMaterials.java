@@ -82,6 +82,18 @@ public final class RtMaterials {
             if (path.equals(ore) || path.startsWith(ore + "_")) return true;
         return false;
     }
+    /** Optional colored emitters: 1 redstone block, 2 emerald block, 3 lapis block, 0 anything else. */
+    public static int coloredLightKind(String name) {
+        if (name == null || !name.startsWith("minecraft:") || !name.contains("block/")) return 0;
+        String path = name.substring(name.lastIndexOf('/') + 1);
+        if (path.endsWith(".png")) path = path.substring(0, path.length() - 4);
+        return switch (path) {
+            case "redstone_block" -> 1;
+            case "emerald_block" -> 2;
+            case "lapis_block" -> 3;
+            default -> 0;
+        };
+    }
     public static boolean refractive(BlockState state,boolean translucent) {
         return translucent && state!=null && (state.getSoundType()==SoundType.GLASS
             || state.is(Blocks.ICE) || state.is(Blocks.FROSTED_ICE)

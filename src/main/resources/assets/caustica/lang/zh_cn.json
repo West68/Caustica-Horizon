@@ -508,5 +508,17 @@
   "caustica.enhanced.waving": "植物摆动开关",
   "caustica.enhanced.waving.tooltip": "开启后树叶、藤蔓、草、花和农作物随风摆动（ITRP 方式）。关闭后完全不占性能。",
   "caustica.options.rt.debugView.19": "对照：无手持光（看黑影还在不在）",
-  "caustica.options.rt.debugView.20": "诊断：手持光遮挡（红=自己身体 绿=手持光照到 蓝=其他物体）"
+  "caustica.options.rt.debugView.20": "诊断：手持光遮挡（红=自己身体 绿=手持光照到 蓝=其他物体）",
+  "caustica.enhanced.underwaterFog": "水下体积雾",
+  "caustica.enhanced.underwaterFog.0": "光追光束",
+  "caustica.enhanced.underwaterFog.1": "简易（省帧）",
+  "caustica.enhanced.underwaterFog.tooltip": "光追光束：水下雾会追踪到太阳的光线，能看到透过水面的光束，较耗帧率。\n简易：按水色和深度算雾，不追光线、没有光束，帧率更高。强度仍由「水中散射强度」控制，设为 0 则没有水下雾。",
+  "caustica.enhanced.section.open": "%s >",
+  "caustica.enhanced.coloredBlockLights": "红石/绿宝石/青金石块发光",
+  "caustica.enhanced.coloredBlockLights.tooltip": "让红石块、绿宝石块、青金石块分别发出红、绿、蓝光，方便测试彩色光照。拿在手里也会发光。\n默认关闭，立即生效，不影响原版光照等级和刷怪。资源包自定义了这些方块的发光时，以资源包为准。",
+  "caustica.enhanced.glassReflection": "玻璃反射",
+  "caustica.enhanced.glassReflection.0": "关闭（省帧）",
+  "caustica.enhanced.glassReflection.1": "标准",
+  "caustica.enhanced.glassReflection.2": "镜面（高配）",
+  "caustica.enhanced.glassReflection.tooltip": "关闭：玻璃不追踪反射，帧率更高。\n标准：反射天空；斜看时还能看到被阳光照到和自己发光的物体。\n镜面：完整反射周围场景，包括阴影中的物体和手持光源照亮的地方，正看也有淡淡的倒影。每个玻璃像素要多追踪几条光线，较耗帧率。\n冰、史莱姆块等透光方块同样生效。"
 }

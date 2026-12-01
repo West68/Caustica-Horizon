@@ -399,6 +399,14 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     if ((header.features & MATERIAL_FEATURE_ORE_EMISSION) != 0u
             && (controlPtr[0].flags & FRAME_FLAG_DISABLE_ORE_EMISSION) != 0u)
         surface.emission = 0.0;
+    // Optional colored emitters (1 redstone, 2 emerald, 3 lapis block). The light takes the block's own colour;
+    // the gains bring the dominant channel of these dark textures to about the same output.
+    if ((controlPtr[0].flags & FRAME_FLAG_COLORED_BLOCK_LIGHTS) != 0u
+            && (header.features & MATERIAL_FEATURE_OVERRIDE_EMISSION) == 0u) {
+        uint coloredLight = (header.features >> MATERIAL_COLORED_LIGHT_SHIFT) & 3u;
+        if (coloredLight != 0u)
+            surface.emission = max(surface.emission, coloredLight == 1u ? 1.6 : coloredLight == 2u ? 1.2 : 2.8);
+    }
     return surface;
 }
 

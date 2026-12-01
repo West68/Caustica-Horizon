@@ -281,6 +281,8 @@ public final class RtAccel {
         // shadow rays use any-hit records for cutout/translucent/water.
         // Both split flags false ⇒ the legacy single-geometry path keyed on triangleCount.
         private boolean proceduralAabbs;
+        // Non-null: this op is the compact copy of a finished DH BLAS into {@code accel}, not a build.
+        private RtAccel copySource;
         private final boolean terrainSplit;
         private final int[] terrainTris; // per-bucket triangle counts in TERRAIN_BUCKETS order (null if !terrainSplit)
         private final boolean entitySplit;
@@ -364,7 +366,7 @@ public final class RtAccel {
         }
 
         private void freeTransientBuildResources() {
-            scratch.destroy();
+            if (scratch != null) scratch.destroy();
             if (opacityMicromap != null) {
                 opacityMicromap.freeBuildInputs();
             }
@@ -668,14 +670,49 @@ public final class RtAccel {
         aabbs.sType$Default().stride(32);aabbs.data().deviceAddress(address);
         return geometry;
     }
+    /** DH BLAS are immutable, so they are always compacted unless the terrain compaction switch is off. */
+    private static boolean dhCompaction(){return dev.comfyfluffy.caustica.CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value();}
+    private static int dhBuildFlags(boolean compact){
+        return VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR|(compact?VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR:0);
+    }
     private static VkAccelerationStructureBuildSizesInfoKHR dhBuildSizes(RtContext ctx,MemoryStack stack,int count){
         var build=VkAccelerationStructureBuildGeometryInfoKHR.calloc(stack).sType$Default()
-                .type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR).flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
+                .type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR).flags(dhBuildFlags(dhCompaction()))
                 // pGeometries does NOT set geometryCount in LWJGL (it also supports ppGeometries).
                 .mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR).geometryCount(1).pGeometries(dhGeometry(stack,0));
         var sizes=VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
         vkGetAccelerationStructureBuildSizesKHR(ctx.vk(),VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,build,stack.ints(count),sizes);
         return sizes;
+    }
+    /**
+     * After a DH BLAS build has completed on the GPU: read its compacted size and allocate the destination.
+     * Returns null (keep the uncompacted BLAS) when no query is pending, the result is not ready, or compaction
+     * would not save at least 1/8. The returned op records the compact copy; the caller swaps the instance
+     * address to {@code result.accel()} in the same frame and destroys the source after the copy completes.
+     */
+    public static PersistentBuild prepareDhCompaction(RtContext ctx,RtAccel source,String label){
+        if(source.compactionQueryPool==0L)return null;
+        long size;
+        try(var stack=MemoryStack.stackPush()){
+            var result=stack.mallocLong(1);
+            int rc=VK10.vkGetQueryPoolResults(ctx.vk(),source.compactionQueryPool,0,1,result,Long.BYTES,VK10.VK_QUERY_RESULT_64_BIT);
+            if(rc==VK10.VK_NOT_READY)return null; // try again on a later frame
+            VK10.vkDestroyQueryPool(ctx.vk(),source.compactionQueryPool,null);source.compactionQueryPool=0L;
+            RtContext.check(rc,"vkGetQueryPoolResults(DH BLAS compacted size)");
+            size=result.get(0);
+        }
+        if(size<=0L || size>source.backingBytes()-source.backingBytes()/8)return null;
+        RtBuffer backing=null;RtAccel accel=null;
+        try(var stack=MemoryStack.stackPush()){
+            backing=ctx.createBuffer(size,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,false,label+" compacted backing");
+            accel=createBlasOn(ctx,stack,backing,size,false,label+" compacted");
+            var op=new PreparedBlas(accel,null,backing,0,0,0,0,false,label+" compact",false,false);
+            op.copySource=source;
+            return new PersistentBuild(op,accel,backing,null);
+        }catch(Throwable failure){
+            if(accel!=null)destroyEntityAccel(accel,backing);else if(backing!=null)backing.destroy();
+            throw failure;
+        }
     }
     /** Exact driver size query before allocating immutable DH build resources. */
     public static long dhBuildBytes(RtContext ctx,int count){
@@ -692,6 +729,13 @@ public final class RtAccel {
             backing=ctx.createBuffer(sizes.accelerationStructureSize(),VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,false,label+" backing");
             scratch=createScratchBuffer(ctx,sizes.buildScratchSize(),label+" scratch");
             accel=createBlasOn(ctx,stack,backing,sizes.accelerationStructureSize(),false,label);
+            if(dhCompaction()){
+                var queryCi=VkQueryPoolCreateInfo.calloc(stack).sType$Default()
+                        .queryType(VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR).queryCount(1);
+                var pQueryPool=stack.mallocLong(1);
+                RtContext.check(VK10.vkCreateQueryPool(ctx.vk(),queryCi,null,pQueryPool),"vkCreateQueryPool(DH BLAS compacted size)");
+                accel.compactionQueryPool=pQueryPool.get(0);
+            }
             var op=new PreparedBlas(accel,scratch,backing,address,0,0,count,false,label,false,false);
             op.proceduralAabbs=true;
             return new PersistentBuild(op,accel,backing,scratch);
@@ -1275,11 +1319,19 @@ public final class RtAccel {
             recordEntityBlasBuild(ctx, cmd, stack, b);
             return;
         }
+        if (b.copySource != null) {
+            accelerationStructureBuildBarrier(cmd, stack);
+            vkCmdCopyAccelerationStructureKHR(cmd, VkCopyAccelerationStructureInfoKHR.calloc(stack).sType$Default()
+                    .src(b.copySource.handle).dst(b.accel.handle).mode(VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR));
+            return;
+        }
+        boolean dhCompact = b.proceduralAabbs && b.requestsCompaction();
+        if (dhCompact) VK10.vkCmdResetQueryPool(cmd, b.accel.compactionQueryPool, 0, 1);
         VkAccelerationStructureGeometryKHR.Buffer geom = b.proceduralAabbs ? dhGeometry(stack,b.vertexAddr)
                 : triangleGeometry(stack, b.vertexAddr, b.indexAddr, b.maxVertex + 1, b.opaque);
         VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
         build.sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-                .flags(b.proceduralAabbs?VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR:buildFlags(b.updatable))
+                .flags(b.proceduralAabbs?dhBuildFlags(dhCompact):buildFlags(b.updatable))
                 .mode(b.update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
                 .geometryCount(1).pGeometries(geom)
                 .dstAccelerationStructure(b.accel.handle);
@@ -1293,6 +1345,11 @@ public final class RtAccel {
         range.get(0).primitiveCount(b.triangleCount).primitiveOffset(0).firstVertex(0).transformOffset(0);
         PointerBuffer ppRange = stack.mallocPointer(1).put(0, range.address());
         vkCmdBuildAccelerationStructuresKHR(cmd, build, ppRange);
+        if (dhCompact) {
+            accelerationStructureBuildBarrier(cmd, stack);
+            vkCmdWriteAccelerationStructuresPropertiesKHR(cmd, stack.longs(b.accel.handle),
+                    VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, b.accel.compactionQueryPool, 0);
+        }
     }
 
     /** Record the fixed opaque/any-hit entity geometries as one BUILD or in-place UPDATE. */

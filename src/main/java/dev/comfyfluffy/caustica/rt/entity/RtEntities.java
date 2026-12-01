@@ -685,7 +685,7 @@ public final class RtEntities {
             MemoryUtil.memPutLong(build.tableBase+(long)build.count*TABLE_ENTRY_BYTES+16,dhMaterialAddress); // uvAddr: unused by DH
             MemoryUtil.memPutInt(build.tableBase+(long)build.count*TABLE_ENTRY_BYTES+56,dev.comfyfluffy.caustica.client.DhLodTextures.slot());
             MemoryUtil.memPutInt(build.tableBase+(long)build.count*TABLE_ENTRY_BYTES+60,dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry.INSTANCE.requireSnapshot().waterId());
-            build.instances.add(new RtAccel.Instance(translationTransform((float)((double)lod.snapshot.minBlockX()-rbx),lod.snapshot.minY()-rby,(float)((double)lod.snapshot.minBlockZ()-rbz)),lod.build.accel().deviceAddress,ENTITY_BIT|build.count,MASK_ALL,RtAccel.SBT_DH_OFFSET));
+            build.instances.add(new RtAccel.Instance(translationTransform((float)((double)lod.snapshot.minBlockX()-rbx),lod.snapshot.minY()-rby,(float)((double)lod.snapshot.minBlockZ()-rbz)),lod.accel().deviceAddress,ENTITY_BIT|build.count,MASK_ALL,RtAccel.SBT_DH_OFFSET));
             build.count++;
         }
         evictStaleAccels(ctx);

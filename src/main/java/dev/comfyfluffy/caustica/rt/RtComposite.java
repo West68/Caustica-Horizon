@@ -1093,6 +1093,9 @@ public final class RtComposite {
             frameEntities = fe;
             if (RtEntities.INSTANCE.rainVeilActive()) flags |= 1 << 20; // world.rgen: run the rain-veil transmittance query
             if (!CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value()) flags |= 1 << 21; // world.rahit: A/B off
+            if (CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS.value()) flags |= 1 << 23; // world.rchit: redstone/emerald/lapis blocks emit
+            flags |= CausticaConfig.Rt.Visuals.GLASS_REFLECTION.value() << 24; // world.rgen, bits 24-25: 0 off, 1 standard, 2 mirror
+            if (CausticaConfig.Rt.Visuals.UNDERWATER_FOG.value() == 1) flags |= 1 << 22; // world.rgen: simple underwater fog
             // Block-breaking overlay: resolves each destroy-stage RenderType's texture into the
             // SAME bindless entity-texture array (destroy_stage_N.png is a standalone Sampler0 texture,
             // not a block-atlas sprite — see ModelBakery.BREAKING_LOCATIONS/DESTROY_TYPES), so any newly

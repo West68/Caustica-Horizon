@@ -153,6 +153,7 @@ public final class RtVideoOptions {
                     row(toggle("caustica.enhanced.smoothShadow", CausticaConfig.Rt.Material.SMOOTH_SHADOW), CausticaConfig.Rt.Material.SMOOTH_SHADOW),
                     row(scalar("reliefShadow", CausticaConfig.Rt.Visuals.RELIEF_SHADOW, 0f, 1f), CausticaConfig.Rt.Visuals.RELIEF_SHADOW)),
                 section("surface",
+                    row(glassReflection(), CausticaConfig.Rt.Visuals.GLASS_REFLECTION),
                     row(scalar("specular", CausticaConfig.Rt.Visuals.SPECULAR, 0f, 1f), CausticaConfig.Rt.Visuals.SPECULAR),
                     row(scalar("normalStrength", CausticaConfig.Rt.Visuals.NORMAL, 0f, 2f), CausticaConfig.Rt.Visuals.NORMAL),
                     row(scalar("zeroF0Fallback", CausticaConfig.Rt.Visuals.ZERO_F0_FALLBACK, 0f, .08f), CausticaConfig.Rt.Visuals.ZERO_F0_FALLBACK),
@@ -164,6 +165,7 @@ public final class RtVideoOptions {
                     row(scalar("wavingRange", CausticaConfig.Rt.Visuals.WAVING_RANGE, 16f, 128f), CausticaConfig.Rt.Visuals.WAVING_RANGE),
                     row(toggle("caustica.enhanced.fwaAnimations", CausticaConfig.Rt.Composite.FWA_ANIMATIONS), CausticaConfig.Rt.Composite.FWA_ANIMATIONS),
                     row(scalar("waterScatter", CausticaConfig.Rt.Visuals.WATER_SCATTER, 0f, 4f), CausticaConfig.Rt.Visuals.WATER_SCATTER),
+                    row(underwaterFog(), CausticaConfig.Rt.Visuals.UNDERWATER_FOG),
                     row(scalar("waveStrength", CausticaConfig.Rt.Visuals.WAVE_STRENGTH, 0f, 4f), CausticaConfig.Rt.Visuals.WAVE_STRENGTH),
                     row(scalar("waveSize", CausticaConfig.Rt.Visuals.WAVE_SIZE, 0.25f, 4f), CausticaConfig.Rt.Visuals.WAVE_SIZE),
                     row(scalar("waveSpeed", CausticaConfig.Rt.Visuals.WAVE_SPEED, 0f, 4f), CausticaConfig.Rt.Visuals.WAVE_SPEED),
@@ -185,6 +187,7 @@ public final class RtVideoOptions {
                 section("blockLights",
                     row(scalar("emission", CausticaConfig.Rt.Visuals.EMISSION, 0f, 16f), CausticaConfig.Rt.Visuals.EMISSION),
                     row(toggle("caustica.enhanced.oreEmission", CausticaConfig.Rt.Visuals.ORE_EMISSION), CausticaConfig.Rt.Visuals.ORE_EMISSION),
+                    row(toggle("caustica.enhanced.coloredBlockLights", CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS), CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS),
                     row(scalar("torchBrightness", CausticaConfig.Rt.Visuals.TORCH_BRIGHTNESS, 0f, 8f), CausticaConfig.Rt.Visuals.TORCH_BRIGHTNESS),
                     row(scalar("torchKelvin", CausticaConfig.Rt.Look.TORCH_KELVIN, 1000f, 12000f), CausticaConfig.Rt.Look.TORCH_KELVIN),
                     row(toggle("caustica.enhanced.itrpLightColors", CausticaConfig.Rt.Visuals.ITRP_LIGHT_COLORS), CausticaConfig.Rt.Visuals.ITRP_LIGHT_COLORS),
@@ -440,6 +443,20 @@ public final class RtVideoOptions {
     private static OptionInstance<Integer> smoothSteps() {
         return new OptionInstance<>("caustica.enhanced.param.smoothSteps",OptionInstance.cachedConstantTooltip(Component.translatable("caustica.enhanced.param.smoothSteps.tooltip")),
             (caption,value)->Options.genericValueLabel(caption,Component.literal(Integer.toString(value))),new OptionInstance.IntRange(2,8),CausticaConfig.Rt.Material.SMOOTH_STEPS.value(),CausticaConfig.Rt.Material.SMOOTH_STEPS::set);
+    }
+
+    private static OptionInstance<Integer> glassReflection() {
+        return new OptionInstance<>("caustica.enhanced.glassReflection", tip("caustica.enhanced.glassReflection.tooltip"),
+            (caption, value) -> Options.genericValueLabel(caption, Component.translatable("caustica.enhanced.glassReflection." + value)),
+            new OptionInstance.Enum<>(List.of(0, 1, 2), Codec.INT),
+            Math.clamp(CausticaConfig.Rt.Visuals.GLASS_REFLECTION.value(), 0, 2), CausticaConfig.Rt.Visuals.GLASS_REFLECTION::set);
+    }
+
+    private static OptionInstance<Integer> underwaterFog() {
+        return new OptionInstance<>("caustica.enhanced.underwaterFog", tip("caustica.enhanced.underwaterFog.tooltip"),
+            (caption, value) -> Options.genericValueLabel(caption, Component.translatable("caustica.enhanced.underwaterFog." + value)),
+            new OptionInstance.Enum<>(List.of(0, 1), Codec.INT),
+            Math.clamp(CausticaConfig.Rt.Visuals.UNDERWATER_FOG.value(), 0, 1), CausticaConfig.Rt.Visuals.UNDERWATER_FOG::set);
     }
 
     private static OptionInstance<Integer> clouds() {

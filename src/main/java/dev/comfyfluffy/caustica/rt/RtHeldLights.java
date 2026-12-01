@@ -61,6 +61,12 @@ public final class RtHeldLights {
         if(stack.isEmpty())return new float[4];
         String id=BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         float[] override=rules.get(id);if(override!=null && explicitColors.contains(id))return override;
+        if(override==null && CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS.value()) switch(id) {
+            case "minecraft:redstone_block": return new float[]{15,1f,.03f,.01f};
+            case "minecraft:emerald_block": return new float[]{15,.04f,1f,.16f};
+            case "minecraft:lapis_block": return new float[]{15,.05f,.21f,1f};
+            default: break;
+        }
         int level=stack.getItem() instanceof BlockItem block ? block.getBlock().defaultBlockState().getLightEmission() : 0;
         if(id.equals("minecraft:glow_ink_sac")||id.equals("minecraft:glow_berries"))level=7;
         if(id.equals("minecraft:blaze_rod")||id.equals("minecraft:blaze_powder"))level=10;

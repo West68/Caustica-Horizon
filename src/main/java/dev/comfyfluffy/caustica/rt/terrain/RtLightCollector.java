@@ -96,6 +96,13 @@ final class RtLightCollector {
                 continue;
             }
 
+            // Optional colored emitters change strength with a live setting, which baked light records cannot
+            // follow. Kept out of the list they are always gathered on hits, so no energy is lost either way.
+            if (source != RtMaterialDesc.EmissionSource.OVERRIDE
+                    && (desc.features() & RtMaterialRegistry.COLORED_LIGHT_MASK) != 0) {
+                continue;
+            }
+
             // normal.w = block-light emission (0..1) + the +2 non-SOLID flag (see RtTerrainMesher.emit).
             float ew = p[pb + 3];
             float stateEmission = ew >= 1.5f ? ew - 2.0f : ew;

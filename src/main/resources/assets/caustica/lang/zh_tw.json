@@ -251,5 +251,17 @@
   "caustica.enhanced.param.fogSun.tooltip": "陽光照進霧裡形成的光束（丁達爾效應）強度，最高 8。不增加光線、不影響幀率；調高後光束更明顯但顆粒更多。0 關閉，預設 1。",
   "caustica.enhanced.param.pbrMaxSize": "PBR 貼圖精度",
   "caustica.enhanced.param.pbrMaxSize.tooltip": "材質包法線/高度/高光貼圖在顯存裡的最大尺寸，不影響顏色貼圖。64x 起顯存約減為 128x 包的四分之一，只有貼臉看凹凸會略柔和。改動後按 F3+T 重載資源生效。",
-  "caustica.enhanced.param.pbrMaxSize.original": "原始"
+  "caustica.enhanced.param.pbrMaxSize.original": "原始",
+  "caustica.enhanced.coloredBlockLights": "紅石/綠寶石/青金石磚發光",
+  "caustica.enhanced.coloredBlockLights.tooltip": "讓紅石磚、綠寶石磚、青金石磚分別發出紅、綠、藍光，方便測試彩色光照。拿在手裡也會發光。\n預設關閉，立即生效，不影響原版光照等級和生怪。資源包自訂了這些方塊的發光時，以資源包為準。",
+  "caustica.enhanced.glassReflection": "玻璃反射",
+  "caustica.enhanced.glassReflection.0": "關閉（省幀）",
+  "caustica.enhanced.glassReflection.1": "標準",
+  "caustica.enhanced.glassReflection.2": "鏡面（高配）",
+  "caustica.enhanced.glassReflection.tooltip": "關閉：玻璃不追蹤反射，幀率更高。\n標準：反射天空；斜看時還能看到被陽光照到和自己發光的物體。\n鏡面：完整反射周圍場景，包括陰影中的物體和手持光源照亮的地方，正看也有淡淡的倒影。每個玻璃像素要多追蹤幾條光線，較耗幀率。\n冰、史萊姆磚等透光方塊同樣生效。",
+  "caustica.enhanced.underwaterFog": "水下體積霧",
+  "caustica.enhanced.underwaterFog.0": "光追光束",
+  "caustica.enhanced.underwaterFog.1": "簡易（省幀）",
+  "caustica.enhanced.underwaterFog.tooltip": "光追光束：水下霧會追蹤太陽光線，能看到透過水面的光束，較耗幀率。\n簡易：按水色和深度計算霧，不追蹤光線、沒有光束，幀率更高。",
+  "caustica.enhanced.section.open": "%s >"
 }

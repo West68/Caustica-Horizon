@@ -117,6 +117,11 @@ public struct WorldPush {
 };
 
 public static const uint FRAME_FLAG_DISABLE_ORE_EMISSION = 65536u;
+public static const uint FRAME_FLAG_COLORED_BLOCK_LIGHTS = 1u << 23;
+// Frame flag bits 24-25: glass reflections, 0 off / 1 standard / 2 mirror.
+public static const uint FRAME_GLASS_REFLECTION_SHIFT = 24u;
+// Two bits inside the authored emission strength field: only valid without OVERRIDE_EMISSION.
+public static const uint MATERIAL_COLORED_LIGHT_SHIFT = 13u;
 public static const uint MATERIAL_FEATURE_SNOW = 32768u;
 public static const uint MATERIAL_FEATURE_ORE_EMISSION = 8388608u;
 

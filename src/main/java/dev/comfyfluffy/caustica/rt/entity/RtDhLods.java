@@ -14,8 +14,11 @@ import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 /** Immutable per-section BLAS cache. Builds join the existing frame submission, never submit/wait alone. */
 public final class RtDhLods {
     public static final RtDhLods INSTANCE=new RtDhLods();
-    public static final int MAX_SECTIONS=1024;
+    public static final int MAX_SECTIONS=4096;
     private static final long BUDGET=768L*1024*1024;
+    // Upper bound only: the real budget follows free VRAM. 768 MiB was also the ceiling, so large DH render
+    // distances evicted LODs on cards that still had gigabytes free.
+    private static final long MAX_BUDGET=4096L*1024*1024;
     // DH keeps generating distant sections for minutes, so a fixed 768 MiB slowly filled an 8 GB card past
     // its budget (DLSS-G eWarnOutOfVRAM, driver paging, FPS sinking over time). Track real headroom instead.
     private static final long MIN_BUDGET=512L*1024*1024, VRAM_RESERVE=768L*1024*1024;
@@ -27,15 +30,23 @@ public final class RtDhLods {
         public final RtAccel.PersistentBuild build;
         public boolean pending=true;
         public final int resolution;
-        Entry(DhLodCapture.SectionSnapshot s,RtBuffer g,RtAccel.PersistentBuild b,int resolution){snapshot=s;geometry=g;build=b;this.resolution=resolution;}
+        // Current BLAS; replaced once by its compacted copy.
+        private RtAccel accel;private RtBuffer backing;
+        private long compactAfter=Long.MAX_VALUE;private boolean compactDone;
+        public RtAccel accel(){return accel;}
+        Entry(DhLodCapture.SectionSnapshot s,RtBuffer g,RtAccel.PersistentBuild b,int resolution){snapshot=s;geometry=g;build=b;this.resolution=resolution;accel=b.accel();backing=b.backing();}
     }
     private record Retired(long frame,Runnable release) {}
+    private final List<RtAccel.PreparedBlas> compactions=new ArrayList<>();
+    private long compacted,compactSaved;
     private final Map<Long,Entry> cache=new HashMap<>();
     private final Map<Long,Long> retryAfter=new HashMap<>();
     // Sections dropped for budget only come back into free headroom; they may not evict others to return.
     // Timed retries let them push out the next-farthest ring, which then returned the same way (LOD flicker).
     // Value: squared distance at eviction; once the player has come much closer the section may push again.
     private final Map<Long,Double> budgetEvicted=new HashMap<>();
+    // Budget in force when a section was dropped for budget: it returns only once the budget clearly grew past it.
+    private final Map<Long,Long> evictedAtBudget=new HashMap<>();
     private record Request(long version,int resolution) {}
     private final Map<Long,Request> retried=new HashMap<>();
     private final List<Retired> retired=new ArrayList<>();
@@ -72,15 +83,16 @@ public final class RtDhLods {
         {long now=System.nanoTime();if(lastFrameNs!=0){long d=now-lastFrameNs;perfFrames++;perfSum+=d;if(d>perfMax)perfMax=d;if(d>50_000_000L)perfHitch++;}lastFrameNs=now;}
         for(var it=retired.iterator();it.hasNext();) {var r=it.next();if(frame>=r.frame){r.release.run();it.remove();}}
         Object level=Minecraft.getInstance().level;
-        if(world!=level) {for(var e:cache.values())retire(e,frame);cache.clear();retryAfter.clear();budgetEvicted.clear();retried.clear();buildCursor=0;world=level;selectionOrder.clear();lastCoverageKey=Long.MIN_VALUE;}
+        if(world!=level) {for(var e:cache.values())retire(e,frame);cache.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();buildCursor=0;world=level;selectionOrder.clear();lastCoverageKey=Long.MIN_VALUE;}
         selected.clear();instances=0;
         if(level==null||!CausticaConfig.Rt.Visuals.DH_LODS.value())return selected;
         refreshBudget(ctx,frame);
+        compactFinished(ctx,frame);
         // Over budget: give back the farthest sections first (a few per frame, never a stall).
         for(int evicted=0;bytes>budget+(64L<<20) && !cache.isEmpty() && evicted<8;evicted++) {
             Map.Entry<Long,Entry> far=null;double farDistance=-1;
             for(var c:cache.entrySet()){double d=distance(c.getValue().snapshot,x,z);if(d>farDistance){farDistance=d;far=c;}}
-            retire(far.getValue(),frame);cache.remove(far.getKey());retryAfter.put(far.getKey(),frame+600);budgetEvicted.put(far.getKey(),far.getValue()==null?0.0:distance(far.getValue().snapshot,x,z));evictBudget++;
+            retire(far.getValue(),frame);cache.remove(far.getKey());retryAfter.put(far.getKey(),frame+600);budgetEvicted.put(far.getKey(),far.getValue()==null?0.0:distance(far.getValue().snapshot,x,z));evictedAtBudget.put(far.getKey(),budget);evictBudget++;
         }
         if(bytes>budget)budgetBelowBytes++;
         var snapshots=DhLodCapture.activeSections(level);
@@ -114,6 +126,7 @@ public final class RtDhLods {
         // Retire obsolete parents only after their requested children can enter the TLAS.
         retryAfter.keySet().retainAll(wanted);
         budgetEvicted.keySet().retainAll(wanted);
+        evictedAtBudget.keySet().retainAll(wanted);
         retried.keySet().retainAll(wanted);
         // DH owns its quality/quadtree. Keep every requested rectangle unchanged.
         // Nearest missing/revised leaves first; complete old parents cover staged children.
@@ -126,9 +139,9 @@ public final class RtDhLods {
         {long cum=0;boolean open=true;long soft=budget-(96L<<20);
          for(var s:snapshots){if(s.quads().isEmpty())continue;Entry r=cache.get(s.pos());
              long est=(long)(DhPackedQuads.bytes(s.quads().size())*costRatio);
-             if(r!=null){long cost=Math.max(r.geometry.size+r.build.backing().size,r.snapshot.version()==s.version()?0:est);
+             if(r!=null){long cost=Math.max(r.geometry.size+r.backing.size,r.snapshot.version()==s.version()?0:est);
                  if(cum+cost<=budget){cum+=cost;allowed.add(s.pos());}}
-             else if(open && cum+est<=soft){cum+=est;allowed.add(s.pos());}
+             else if(open && cum+est<=soft && mayReturn(s,x,z)){cum+=est;allowed.add(s.pos());}
              else open=false;}}
         int attempts=0,quads=0;
         for(var s:work) {
@@ -161,7 +174,7 @@ public final class RtDhLods {
                     if(e!=null){retire(e,frame);replaced++;}
                     costRatio=costRatio*0.9+0.1*((double)(g.size+pb.backing().size)/Math.max(1L,required));
                     bytes+=actual;e=new Entry(mesh,g,pb,meshResolution);cache.put(s.pos(),e);builds++;
-                    budgetEvicted.remove(s.pos());if(meshResolution<wantedResolution)retryAfter.put(s.pos(),frame+120);else retryAfter.remove(s.pos());quads+=n;
+                    budgetEvicted.remove(s.pos());evictedAtBudget.remove(s.pos());if(meshResolution<wantedResolution)retryAfter.put(s.pos(),frame+120);else retryAfter.remove(s.pos());quads+=n;
                     RtBuffer scratch=pb.scratch();
                     retired.add(new Retired(frame+KEEP,()->{scratch.destroy();bytes-=scratch.size;}));
                 } catch(Throwable failure) {if(pb!=null){RtAccel.destroyEntityAccel(pb.accel(),pb.backing());pb.scratch().destroy();}g.destroy();throw failure;}
@@ -200,7 +213,7 @@ public final class RtDhLods {
             boolean fgPending=CausticaConfig.Rt.Fg.ENABLED.value() && (fgSince<0 || frame-fgSince<1200);
             if(CausticaConfig.Rt.Fg.ENABLED.value()){if(fgSince<0)fgSince=frame;}else fgSince=-1;
             long reserve=VRAM_RESERVE+(fgPending?(512L<<20):0L);
-            long target=Math.max(MIN_BUDGET-(CausticaConfig.Rt.Fg.ENABLED.value()?(256L<<20):0L),Math.min(BUDGET,bytes+free-reserve));
+            long target=Math.max(MIN_BUDGET-(CausticaConfig.Rt.Fg.ENABLED.value()?(256L<<20):0L),Math.min(MAX_BUDGET,bytes+free-reserve));
             // Shrink at once under pressure, grow slowly: a budget that follows every transient allocation
             // built sections only to evict them a second later (thousands of wasted BLAS builds).
             // Small dips (<32 MB) are allocation jitter: following them evicted sections every refresh.
@@ -208,20 +221,51 @@ public final class RtDhLods {
             // builds, whose transient driver memory then pushed the target back down and evicted ~100 sections
             // (the flicker). After any shrink hold the budget for ~30 s, and grow only into clear headroom.
             if(target<budget-(32L<<20)){budget=target;growHoldUntil=frame+1800;}
-            else if(frame>=growHoldUntil && target>budget+(64L<<20))budget=Math.min(target-(32L<<20),budget+(32L<<20));
+            else if(frame>=growHoldUntil && target>budget+(64L<<20))budget=Math.min(target-(32L<<20),budget+(64L<<20));
         }
     }
     private static double distance(DhLodCapture.SectionSnapshot s,double x,double z) {
         return DhLodSelection.distance(s,x,z);
     }
+    /**
+     * A section dropped for budget returns only when the budget has grown well past the value that dropped it,
+     * or the player came much closer. Without this, budget jitter dropped and rebuilt the outer ring (flicker).
+     */
+    private boolean mayReturn(DhLodCapture.SectionSnapshot s,double x,double z){
+        Long atBudget=evictedAtBudget.get(s.pos());if(atBudget==null)return true;
+        if(budget>=atBudget+(128L<<20))return true;
+        Double was=budgetEvicted.get(s.pos());return was!=null && distance(s,x,z)*4.0<was;
+    }
+    /** Compact BLAS whose build has completed (KEEP frames after it was recorded). */
+    private void compactFinished(RtContext ctx,long frame){
+        int started=0;
+        for(var e:cache.values()){
+            if(started>=32)break;
+            if(e.pending||e.compactDone||frame<e.compactAfter)continue;
+            e.compactDone=true;
+            RtAccel.PersistentBuild c;
+            try{c=RtAccel.prepareDhCompaction(ctx,e.accel,"DH rectangle BLAS");}
+            catch(Throwable t){dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn("[DH-RT] compaction skipped: {}",t.toString());continue;}
+            if(c==null)continue;
+            started++;compactions.add(c.op());
+            var oldAccel=e.accel;var oldBacking=e.backing;
+            e.accel=c.accel();e.backing=c.backing();
+            bytes+=c.backing().size;releasing+=oldBacking.size;compacted++;compactSaved+=oldBacking.size-c.backing().size;
+            costRatio=costRatio*0.9+0.1*((double)(e.geometry.size+c.backing().size)/Math.max(1L,e.geometry.size));
+            retired.add(new Retired(frame+KEEP,()->{RtAccel.destroyEntityAccel(oldAccel,oldBacking);bytes-=oldBacking.size;releasing-=oldBacking.size;}));
+        }
+    }
     /** Include staged children even while a parent still supplies their visible coverage. */
     public void recordPending(java.util.function.Consumer<RtAccel.PreparedBlas> sink) {
-        for(var e:cache.values())if(e.pending){sink.accept(e.build.op());e.pending=false;}
+        long frame=RtComposite.frameCounter();
+        for(var e:cache.values())if(e.pending){sink.accept(e.build.op());e.pending=false;e.compactAfter=frame+KEEP+2;}
+        for(var op:compactions)sink.accept(op);
+        compactions.clear();
     }
     private void retire(Entry e,long frame) {
         evictions++;
-        long size=e.geometry.size+e.build.backing().size;releasing+=size;
-        retired.add(new Retired(frame+KEEP,()->{RtAccel.destroyEntityAccel(e.build.accel(),e.build.backing());e.geometry.destroy();bytes-=size;releasing-=size;}));
+        var accel=e.accel;var backing=e.backing;long size=e.geometry.size+backing.size;releasing+=size;
+        retired.add(new Retired(frame+KEEP,()->{RtAccel.destroyEntityAccel(accel,backing);e.geometry.destroy();bytes-=size;releasing-=size;}));
     }
     /** Bytes already retired but not yet returned (they come back KEEP frames after retirement). */
     private long releasing;
@@ -232,7 +276,7 @@ public final class RtDhLods {
             Map.Entry<Long,Entry> far=null;double farDistance=-1;
             for(var c:cache.entrySet()){if(c.getKey()==s.pos()||allowed.contains(c.getKey()))continue;double d=distance(c.getValue().snapshot,x,z);if(d>farDistance){farDistance=d;far=c;}}
             if(far==null)return;
-            retire(far.getValue(),frame);cache.remove(far.getKey());evictBudget++;
+            retire(far.getValue(),frame);cache.remove(far.getKey());budgetEvicted.put(far.getKey(),farDistance);evictedAtBudget.put(far.getKey(),budget);evictBudget++;
         }
     }
     /** Evict the farthest resident sections that lie farther than {@code s} until {@code need} fits. */
@@ -244,16 +288,16 @@ public final class RtDhLods {
             Map.Entry<Long,Entry> far=null;double farDistance=near;
             for(var c:cache.entrySet()){if(c.getKey()==s.pos())continue;double d=distance(c.getValue().snapshot,x,z);if(d>farDistance){farDistance=d;far=c;}}
             if(far==null)return;
-            retire(far.getValue(),frame);cache.remove(far.getKey());retryAfter.put(far.getKey(),frame+600);budgetEvicted.put(far.getKey(),far.getValue()==null?0.0:distance(far.getValue().snapshot,x,z));evictBudget++;
+            retire(far.getValue(),frame);cache.remove(far.getKey());retryAfter.put(far.getKey(),frame+600);budgetEvicted.put(far.getKey(),far.getValue()==null?0.0:distance(far.getValue().snapshot,x,z));evictedAtBudget.put(far.getKey(),budget);evictBudget++;
         }
     }
     /** Caller has quiesced the context, matching all other entity cache shutdowns. */
     public void shutdown() {
         for(var r:retired)r.release.run();retired.clear();
-        for(var e:cache.values()){RtAccel.destroyEntityAccel(e.build.accel(),e.build.backing());e.geometry.destroy();}
+        for(var e:cache.values()){RtAccel.destroyEntityAccel(e.accel,e.backing);e.geometry.destroy();}
         if(counters!=null){counters.destroy();counters=null;}
         DhLodMaterials.INSTANCE.shutdown();
-        cache.clear();retryAfter.clear();budgetEvicted.clear();retried.clear();selected.clear();world=null;selectionOrder.clear();bytes=0;instances=0;buildCursor=0;wantedSections=0;
+        cache.clear();compactions.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();selected.clear();world=null;selectionOrder.clear();bytes=0;instances=0;buildCursor=0;wantedSections=0;
     }
     /** Menu ticks release LOD resources once the existing graphics timeline proves completion, without waiting. */
     public void releaseIfWorldClosed(RtContext ctx) {
@@ -263,7 +307,7 @@ public final class RtDhLods {
         shutdown();DhLodCapture.clear();
     }
     public String stats(){return "rawInstances="+selected.stream().filter(e->e.resolution==64).count()+" instances="+instances+" wanted="+wantedSections+" resident="+cache.size()+" bytes="+bytes+" builds="+builds+" evictions="+evictions+" meshAttempts="+meshAttempts+" budgetRejects="+budgetRejects+" budget="+budget
-        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" framesOverBudget="+budgetBelowBytes;}
+        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" framesOverBudget="+budgetBelowBytes+" compacted="+compacted+" compactSavedMB="+(compactSaved>>20);}
     private long lastFrameNs,perfFrames,perfSum,perfMax,perfHitch;
     /** Diagnostics: frame pacing, VRAM heap, terrain size, server tick and Java heap every 5 s. */
     private jdk.jfr.Recording jfr;private long jfrLastDump;

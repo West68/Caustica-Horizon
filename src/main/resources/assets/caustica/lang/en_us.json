@@ -508,5 +508,17 @@
   "caustica.enhanced.waving": "Waving Plants",
   "caustica.enhanced.waving.tooltip": "Leaves, vines, grass, flowers and crops sway in the wind (ITRP style). Off costs nothing.",
   "caustica.options.rt.debugView.19": "A/B: no held light",
-  "caustica.options.rt.debugView.20": "Diag: held light occluder (R=own body G=held lit B=other)"
+  "caustica.options.rt.debugView.20": "Diag: held light occluder (R=own body G=held lit B=other)",
+  "caustica.enhanced.underwaterFog": "Underwater Fog",
+  "caustica.enhanced.underwaterFog.0": "Traced Light Shafts",
+  "caustica.enhanced.underwaterFog.1": "Simple (Faster)",
+  "caustica.enhanced.underwaterFog.tooltip": "Traced Light Shafts: underwater fog traces toward the sun and shows light shafts through the surface; costs more FPS.\nSimple: fog from water colour and depth only, no traced shafts; faster. Strength still follows Water Scatter; 0 removes underwater fog.",
+  "caustica.enhanced.section.open": "%s >",
+  "caustica.enhanced.coloredBlockLights": "Glowing Redstone/Emerald/Lapis Blocks",
+  "caustica.enhanced.coloredBlockLights.tooltip": "Redstone, emerald and lapis blocks emit red, green and blue light, handy for testing colored lighting. They also glow in hand.\nOff by default, applies immediately, and does not change vanilla light levels or mob spawning. A resource pack that defines its own emission for these blocks takes priority.",
+  "caustica.enhanced.glassReflection": "Glass Reflections",
+  "caustica.enhanced.glassReflection.0": "Off (Faster)",
+  "caustica.enhanced.glassReflection.1": "Standard",
+  "caustica.enhanced.glassReflection.2": "Mirror (High-End)",
+  "caustica.enhanced.glassReflection.tooltip": "Off: glass traces no reflections; faster.\nStandard: reflects the sky and, at an angle, sunlit and glowing objects.\nMirror: reflects the whole scene, including objects in shadow or lit by held light, with a faint reflection even head-on. Traces several extra rays per glass pixel, so it costs FPS.\nAlso applies to ice, slime and other see-through blocks."
 }

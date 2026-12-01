@@ -668,6 +668,10 @@ public final class CausticaConfig {
             public static final FloatSetting TORCH_BRIGHTNESS=clampedFloat("caustica.rt.torchBrightness","visuals.torch-brightness",2f,0f,8f);
             public static final FloatSetting EMISSION=clampedFloat("caustica.rt.emissionBrightness","visuals.emission",4f,0f,16f);
             public static final BooleanSetting ORE_EMISSION=bool("caustica.rt.oreEmission","visuals.ore-emission",true);
+            /** Redstone, emerald and lapis blocks emit red, green and blue light (vanilla: none of them do). */
+            public static final BooleanSetting COLORED_BLOCK_LIGHTS=bool("caustica.rt.coloredBlockLights","visuals.colored-block-lights",false);
+            /** Glass reflections: 0 off (no reflection ray), 1 standard, 2 mirror (fully lit reflected scene). */
+            public static final IntSetting GLASS_REFLECTION=clampedInt("caustica.rt.glassReflection","visuals.glass-reflection",1,0,2);
             public static final FloatSetting END_LIGHT=clampedFloat("caustica.rt.endLight","visuals.end-light",1.5f,0f,8f);
             public static final BooleanSetting END_NEBULA=bool("caustica.rt.endNebula","visuals.end-nebula",true);
             public static final FloatSetting END_STARS=clampedFloat("caustica.rt.endStars","visuals.end-stars",3f,0f,10f);
@@ -717,6 +721,8 @@ public final class CausticaConfig {
             public static final FloatSetting WAVE_SIZE=clampedFloat("caustica.rt.waveSize","visuals.wave-size",1f,.25f,4f);
             public static final FloatSetting WAVE_SPEED=clampedFloat("caustica.rt.waveSpeed","visuals.wave-speed",1f,0f,4f);
             public static final FloatSetting WATER_SCATTER=clampedFloat("caustica.rt.waterScatter","visuals.water-scatter",1f,0f,4f);
+            /** Underwater volumetric fog: 0 traced light shafts (shadow ray per sample), 1 simple (no shadow ray, cheaper). */
+            public static final IntSetting UNDERWATER_FOG=clampedInt("caustica.rt.underwaterFog","visuals.underwater-fog",0,0,1);
         }
 
         public static final class Material {

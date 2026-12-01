@@ -35,7 +35,8 @@ public final class RtBlockMaterials {
 
     private static final int DEFAULT_PAGE_SIZE = 2048;
     private static final int MAX_PAGE_SIZE = 8192;
-    private static final int ENTITY_PBR_MAX = 1024;
+    // 512: entity PBR detail above this is below the RT internal resolution; frees VRAM for DH LODs.
+    private static final int ENTITY_PBR_MAX = 512;
     private static final int GUTTER = 8;
     private static final int MAX_VALID_LOD = 3;
     private static final int PACK_ALIGNMENT = 1 << MAX_VALID_LOD;
@@ -241,7 +242,7 @@ public final class RtBlockMaterials {
                 int width = image.getWidth();
                 int height = image.getHeight();
                 // Hi-res model packs (YSM/2048px+ entity skins) multiplied the material pages to 3.4 GiB and
-                // pushed 8 GB cards into paging. Entity PBR detail is stored at most 1024px on its long side;
+                // pushed 8 GB cards into paging. Entity PBR detail is stored at most ENTITY_PBR_MAX px on its long side;
                 // the albedo the shader samples stays the full-resolution entity texture.
                 int longSide = Math.max(width, height);
                 if (longSide > ENTITY_PBR_MAX) {

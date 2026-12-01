@@ -1033,7 +1033,14 @@ void transportMedium(float3 ro,float3 rd,float distance,bool water,bool scatter,
         float3 waterAlbedo=sigma/max(extinction,float3(1e-5));
         // ITRP look fills water with its fixed WATER_SCATTERING colour (.1,.6,1), the teal that gives it its look.
         float3 scatterTint=water?waterAlbedo/max(max(waterAlbedo.x,max(waterAlbedo.y,waterAlbedo.z)),1e-5)*.8:float3(1.0);
-        float3 source=worldPush.mediumParams.w>0.5?float3(0,0,0):volumeLighting(ro+rd*t,rd,(worldPush.flags & 512u)!=0u?(water?.65:.8):(water?.45:.65),extinction,water,seed);
+        float phaseG=(worldPush.flags & 512u)!=0u?(water?.65:.8):(water?.45:.65);
+        // Simple underwater fog (flag bit 22): no shadow ray toward the light. The sun is gated by the camera's
+        // skylight instead, so caves stay dark, but there are no traced light shafts.
+        bool simpleWater=water && (worldPush.flags & (1u<<22))!=0u;
+        float3 source=worldPush.mediumParams.w>0.5?float3(0,0,0)
+                :simpleWater?activeLightRadiance*hgPhase(dot(rd,worldPush.lightDir.xyz),phaseG)
+                        *pow(saturate(worldPush.environment.w),3.0)*saturate(worldPush.sunDir.w*4.0)
+                :volumeLighting(ro+rd*t,rd,phaseG,extinction,water,seed);
         // Skylight access alone is not irradiance: it remains 15 at midnight.
         // Do not leave a day-strength constant water-scattering source after the sun sets.
         // The camera's skylight, sharpened: levels fall only 1 per block, far slower than real light from a small opening.
@@ -1344,6 +1351,105 @@ RcGrid rcGrid() {
 // Rebased (terrain) coordinates -> absolute world coordinates, so cache keys survive the per-move rebase.
 float3 rcAbsolute(float3 rebased) {
     return rebased - worldPush.camOffset + worldPush.cloudWorld.xyz;
+}
+
+// ---- Mirror-quality glass reflections (optional). The reflected scene is shaded on its own and ADDED to the view
+// through the pane, so no pixel ever chooses between the two: that choice was the grain on grazing panes.
+
+// Nearest opaque hit along rd, passing straight through glass (tinted) and water. False: it escaped (sky added to
+// radiance) or met something it does not shade. True: the global payload holds the surface and ro its position.
+bool mirrorTrace(inout float3 ro, float3 rd, bool celestial, inout float cone, float spread,
+        inout float3 weight, inout float3 radiance) {
+    float tmin = RAY_TMIN;
+    for (int i = 0; i < 6; i++) {
+        payload.hitT = -1.0;
+        payloadSetTraceState(celestial, cone, spread);
+        HitObject hObj = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, secondaryReceiverMask, SBT_RADIANCE,
+                SBT_STRIDE_BUCKET, 0u, makeRay(ro, tmin, rd, 10000.0), payload);
+        HitObject::Invoke(topLevelAS, hObj, payload);
+        if (payload.hitT < 0.0) {
+            radiance += weight * max(payload.albedo, float3(0.0, 0.0, 0.0));
+            return false;
+        }
+        ro += rd * payload.hitT;
+        cone = max(cone + spread * payload.hitT, RAY_CONE_MIN_WIDTH);
+        uint material = payloadMaterial();
+        if (material == MATERIAL_OPAQUE) return true;
+        if (material == MATERIAL_GLASS) {
+            weight *= glassBoundaryTransmission(payload.albedo, payloadTransmission()) * 0.96;
+            float3 face = dot(payload.f0, payload.f0) > 0.25 ? normalize(payload.f0) : payload.normal;
+            ro -= face * GLASS_TRANSMIT_BIAS;
+            tmin = 0.0;
+        } else if (material == MATERIAL_WATER) {
+            weight *= 0.95;
+            ro += rd * SURF_BIAS;
+            tmin = RAY_TMIN;
+        } else return false;
+    }
+    return false;
+}
+
+// Glow and sunlight of the opaque surface held in the global payload.
+float3 mirrorDirect(float3 pos, float3 n, float3 albedo, float3 diffAlb, inout uint seed) {
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float emission = payloadEmission();
+    if (emission > 0.0) {
+        uint source = payloadEmissionSource();
+        if (source == EMISSION_SOURCE_PORTAL) return albedo * emission;
+        float3 emitterColor = albedo;
+        if ((worldPush.flags & 1024u) != 0u) {
+            if (source == 6u) emitterColor = luminance(albedo) * worldPush.warmLightTint.rgb * 1.52;
+            else if (source == 7u) emitterColor = luminance(albedo) * pow(float3(1, .2, .17), float3(2.2)) * 4.0;
+        }
+        radiance += emitterColor * emission * EMISSIVE_STRENGTH * worldPush.visualLight.x;
+    }
+    float3 lightDir = worldPush.lightDir.xyz;
+    if (worldPush.lightDir.w > 0.0) lightDir = sampleSquare(lightDir, worldPush.lightDir.w, seed);
+    float ndl = dot(n, lightDir);
+    if (ndl > 0.0 && any(diffAlb > 0.0))
+        radiance += diffAlb * INV_PI * activeLightRadiance * ndl * visibility(pos + n * SURF_BIAS, lightDir, 10000.0);
+    return radiance;
+}
+
+// Everything a pane mirrors along rd: the surface with its own texture, glow, sun and held light, plus one
+// continuation ray for its bounce light (a mirror continuation on metals). That ray ends in the radiance cache
+// where it has data. The cache is never read at the mirrored surface itself: its voxels would blur the texture.
+float3 glassMirrorRadiance(float3 ro, float3 rd, float cone, float spread, inout uint seed) {
+    Payload saved = payload;
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 weight = float3(1.0, 1.0, 1.0);
+    if (mirrorTrace(ro, rd, true, cone, spread, weight, radiance)) {
+        float3 n = payload.normal;
+        float3 albedo = max(payload.albedo, float3(0.0, 0.0, 0.0));
+        bool metal = payloadMetalness() >= 0.5;
+        float3 diffAlb = albedo * (1.0 - payloadMetalness());
+        bool portal = payloadEmission() > 0.0 && payloadEmissionSource() == EMISSION_SOURCE_PORTAL;
+        float3 f0 = clamp(payload.f0, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0));
+        radiance += weight * mirrorDirect(ro, n, albedo, diffAlb, seed);
+        if (!portal) {
+            radiance += weight * heldLighting(ro, n, -rd, diffAlb, float3(0.0, 0.0, 0.0), 1.0, false,
+                    float2(1.0, 1.0), false, float3(0.0, 0.0, 0.0), seed);
+            float3 next = metal ? reflect(rd, n) : cosineDir(n, seed);
+            weight *= metal ? f0 : diffAlb;
+            float3 bounceRo = ro + n * SURF_BIAS;
+            if (any(weight > 0.0) && mirrorTrace(bounceRo, next, metal, cone, spread, weight, radiance)) {
+                float3 hitN = payload.normal;
+                float3 cached = float3(0.0, 0.0, 0.0);
+                bool hit = false;
+                if (!metal && worldPush.cacheCapacity != 0u && (worldPush.cacheFlags & 1u) != 0u)
+                    hit = rcQuery(RcPtr<uint>(worldPush.cacheEntriesAddr), RcPtr<float4>(worldPush.cacheResolvedAddr),
+                            rcHash(rcGrid(), rcAbsolute(bounceRo), hitN), worldPush.cacheCapacity,
+                            worldPush.cacheParams.y, cached);
+                if (!hit) {
+                    float3 hitAlbedo = max(payload.albedo, float3(0.0, 0.0, 0.0));
+                    cached = mirrorDirect(bounceRo, hitN, hitAlbedo, hitAlbedo * (1.0 - payloadMetalness()), seed);
+                }
+                radiance += weight * cached;
+            }
+        }
+    }
+    payload = saved;
+    return all(isfinite(radiance)) ? radiance : float3(0.0, 0.0, 0.0);
 }
 
 // One Monte Carlo path from (ro, rd). Returns accumulated radiance along the path.
@@ -1855,6 +1961,9 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // unrelated surfaces, which DLSS-RR shows as crawling noise on glass. Outside cache
             // updates, follow transmission weighted by (1-F) and add the reflected sky once per path.
             bool deterministic=!totalInternal && !rc_update;
+            // Reflections off: no reflection ray, and the pane passes the light it would have reflected.
+            uint glassReflection=(worldPush.flags >> FRAME_GLASS_REFLECTION_SHIFT) & 3u;
+            if(glassReflection==0u && deterministic)F=0.0;
             float3 glassSky=float3(0.0);
             bool glassHitSurface=false; // the reflection hit geometry: a path is chosen instead of adding sky
             // A block's normal map would scatter a mirror reflection into per-texel shards; keep a trace of it for the sheen.
@@ -1864,7 +1973,12 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 glassSkyDone=true;
                 float3 glassDirect=float3(0.0);
                 bool glassShaded=false;
-                if(F>=0.06 && !afterDiffuse && !heldGlass) {
+                if(glassReflection==2u && staticGlass && !afterDiffuse && !heldGlass) {
+                    glassSky=glassMirrorRadiance(hitPos+n*SURF_BIAS,glassMirror,rayConeWidth,rayConeSpread,seed);
+                    // Both faces of the slab reflect: 2F/(1+F). Only the entry face traces, so it carries the second
+                    // one; the exit face already loses its own F from the view through.
+                    if(entering)glassSky*=2.0/(1.0+F);
+                } else if(F>=0.06 && !afterDiffuse && !heldGlass) {
                     glassHitSurface=!reflectedDirect(hitPos+n*SURF_BIAS,glassMirror,seed,glassDirect,glassShaded);
                     if(!glassHitSurface)glassSky=glassDirect;
                     else if(glassShaded)L+=throughput*F*glassDirect;

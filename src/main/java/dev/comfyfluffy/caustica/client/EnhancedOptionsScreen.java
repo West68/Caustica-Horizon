@@ -22,14 +22,20 @@ public final class EnhancedOptionsScreen extends OptionsSubScreen {
     private static final int CONTROL_WIDTH = ROW_WIDTH - RESET_WIDTH - GAP;
 
     private final String category;
+    /** Third level: index of the one section this screen shows, or -1 for the whole page / its section list. */
+    private final int section;
     private boolean confirmResetAll;
     private final java.util.Map<Button, RtVideoOptions.Row> resetButtons = new java.util.HashMap<>();
 
     public EnhancedOptionsScreen(Screen parent) { this(parent, "home"); }
 
-    public EnhancedOptionsScreen(Screen parent, String category) {
-        super(parent, Minecraft.getInstance().options, Component.translatable("caustica.enhanced." + category));
+    public EnhancedOptionsScreen(Screen parent, String category) { this(parent, category, -1); }
+
+    public EnhancedOptionsScreen(Screen parent, String category, int section) {
+        super(parent, Minecraft.getInstance().options, section < 0 ? Component.translatable("caustica.enhanced." + category)
+            : Component.translatable(RtVideoOptions.sections(category).get(section).titleKey()));
         this.category = category;
+        this.section = section;
     }
 
     @Override public void tick() {
@@ -65,11 +71,22 @@ public final class EnhancedOptionsScreen extends OptionsSubScreen {
             }).width(ROW_WIDTH).build());
             return;
         }
-        for (RtVideoOptions.Section section : RtVideoOptions.sections(category)) {
-            list.addHeader(Component.translatable(section.titleKey()));
-            for (RtVideoOptions.Row row : section.rows()) {
-                AbstractWidget control = row.option().createButton(options, 0, 0, CONTROL_WIDTH);
-                list.addSmall(control, resetButton(row));
+        List<RtVideoOptions.Section> sections = RtVideoOptions.sections(category);
+        if (section < 0 && sections.size() > 1) {
+            // Second level: one button per group; each opens its own page (third level) with only those settings.
+            for (int i = 0; i < sections.size(); i++) {
+                int index = i;
+                list.addBig(Button.builder(Component.translatable("caustica.enhanced.section.open",
+                        Component.translatable(sections.get(i).titleKey())),
+                    b -> minecraft.gui.setScreen(new EnhancedOptionsScreen(this, category, index))).width(ROW_WIDTH).build());
+            }
+        } else {
+            for (RtVideoOptions.Section shown : section < 0 ? sections : List.of(sections.get(section))) {
+                if (section < 0) list.addHeader(Component.translatable(shown.titleKey()));
+                for (RtVideoOptions.Row row : shown.rows()) {
+                    AbstractWidget control = row.option().createButton(options, 0, 0, CONTROL_WIDTH);
+                    list.addSmall(control, resetButton(row));
+                }
             }
         }
         if (category.equals("fg")) {
@@ -77,7 +94,8 @@ public final class EnhancedOptionsScreen extends OptionsSubScreen {
             for (String line : wrap(dev.comfyfluffy.caustica.rt.RtMfgDiagnostics.summary(), ROW_WIDTH)) list.addHeader(Component.literal(line));
         }
         list.addBig(Button.builder(Component.translatable("caustica.enhanced.reset.page"), b -> {
-            RtVideoOptions.resetPage(category);
+            if (section >= 0) sections.get(section).rows().forEach(RtVideoOptions.Row::reset);
+            else RtVideoOptions.resetPage(category);
             CausticaConfig.save();
             refresh();
         }).width(ROW_WIDTH).build());
@@ -111,7 +129,7 @@ public final class EnhancedOptionsScreen extends OptionsSubScreen {
      */
     private void refresh() {
         double scroll = list == null ? 0 : list.scrollAmount();
-        var next = new EnhancedOptionsScreen(lastScreen, category);
+        var next = new EnhancedOptionsScreen(lastScreen, category, section);
         next.confirmResetAll = confirmResetAll;
         minecraft.gui.setScreen(next);
         if (next.list != null) next.list.setScrollAmount(scroll);
