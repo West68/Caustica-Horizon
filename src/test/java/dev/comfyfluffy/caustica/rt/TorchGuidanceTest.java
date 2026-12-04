@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TorchGuidanceTest {
     @Test void gridIsBoundedAndSelectsNearestPublishedHint() {
-        float[] grid = TorchGuidanceGrid.build(new float[]{2,2,2, 10,2,2});
-        assertEquals(65536, grid.length * Float.BYTES);
+        float[] grid = TorchGuidanceGrid.build(new float[]{2,2,2,TorchGuidanceGrid.RADIUS, 10,2,2,TorchGuidanceGrid.RADIUS});
+        assertEquals(131072, grid.length * Float.BYTES);
         assertEquals(2, grid[0]);
         assertEquals(TorchGuidanceGrid.RADIUS, grid[3]);
         assertEquals(10, grid[2 * 4]);
@@ -21,7 +21,7 @@ class TorchGuidanceTest {
         double world = 29_999_999.5;
         int origin = (int)Math.floor(world / 16) * 16 - 32;
         float local = (float)(world - origin);
-        float[] grid = TorchGuidanceGrid.build(new float[]{local,2,2});
+        float[] grid = TorchGuidanceGrid.build(new float[]{local,2,2,0});
         int cell = (int)Math.floor(local / TorchGuidanceGrid.CELL_SIZE);
         assertEquals(world, origin + (double)grid[cell * 4]);
         assertEquals(TorchGuidanceGrid.RADIUS, grid[cell * 4 + 3]);

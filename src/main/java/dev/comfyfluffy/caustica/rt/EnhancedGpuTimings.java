@@ -136,7 +136,7 @@ public final class EnhancedGpuTimings {
         if (disabled) {
             return false;
         }
-        if (watchFrames > 0) {
+        if (watchFrames > 0 || dev.comfyfluffy.caustica.rt.host.RtHosts.external()) {
             return true;
         }
         try {
@@ -157,7 +157,7 @@ public final class EnhancedGpuTimings {
             VK10.vkGetPhysicalDeviceProperties(ctx.vk().getPhysicalDevice(), props);
             periodNanos = props.limits().timestampPeriod();
 
-            int familyIndex = ctx.device().graphicsQueue().queueFamilyIndex();
+            int familyIndex = ctx.graphicsQueueFamily();
             var count = stack.ints(0);
             VK10.vkGetPhysicalDeviceQueueFamilyProperties(ctx.vk().getPhysicalDevice(), count, null);
             int families = count.get(0);

@@ -311,15 +311,15 @@ public final class RtTerrain {
     }
 
     @FunctionalInterface
-    public interface TorchVisitor { void accept(double x, double y, double z); }
+    public interface TorchVisitor { void accept(double x, double y, double z, float radius); }
 
     /** Only geometry actually published to the TLAS supplies importance-sampling hints. */
     public void visitTorches(TorchVisitor visitor) {
         for (SectionGeom g : resident.values()) {
             if (g.slot < 0 || g.instanceIndex < 0 || !published.contains(g.key)) continue;
-            for (int i = 0; i < g.torchCenters.length; i += 3) {
+            for (int i = 0; i + 3 < g.torchCenters.length; i += 4) {
                 visitor.accept((double) g.sx + g.torchCenters[i], (double) g.sy + g.torchCenters[i + 1],
-                        (double) g.sz + g.torchCenters[i + 2]);
+                        (double) g.sz + g.torchCenters[i + 2], g.torchCenters[i + 3]);
             }
         }
     }

@@ -1071,7 +1071,9 @@ public final class CausticaConfig {
 
             /** Whether the HDR display path (world HDR + PQ swapchain + UI overlay) is active this session. */
             public static boolean enabled() {
-                return ENABLED_AT_STARTUP;
+                // With the external device, HDR follows its own Vulkan presenter (present=vulkan, hdr=on).
+                return dev.comfyfluffy.caustica.extvk.ExtVk.fullStarted()
+                        ? dev.comfyfluffy.caustica.extvk.ExtVk.hdrPresenting() : ENABLED_AT_STARTUP;
             }
 
             /** Whether {@link #ENABLED} has been changed since startup and needs a restart to take effect. */

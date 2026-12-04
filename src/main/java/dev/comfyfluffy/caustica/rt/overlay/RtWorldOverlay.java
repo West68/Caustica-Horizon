@@ -78,7 +78,8 @@ public final class RtWorldOverlay {
      * more UI layers into that same target.
      */
     public void compositeIntoUiOverlay(RenderTarget main, RtGpuExecutor.GraphicsUse graphicsUse) {
-        if (graphicsUse == null || failed || main == null || main.getColorTexture() == null || !RtUiOverlay.enabled()) {
+        if (graphicsUse == null || failed || main == null || main.getColorTexture() == null || !RtUiOverlay.enabled()
+                || dev.comfyfluffy.caustica.rt.host.RtHosts.off("overlay")) {
             return;
         }
         RtContext ctx = RtContext.currentOrNull();
@@ -94,8 +95,10 @@ public final class RtWorldOverlay {
             }
             if (!ready.isEmpty()) {
                 ensureOverlayBuffer(ctx, main.width, main.height);
-                RenderTarget uiTarget = RtUiOverlay.beginCompositeLayer(main);
-                long targetView = vkImageView(uiTarget.getColorTextureView());
+                // On the external device the interface layer is an OpenGL texture, so draw onto the finished
+                // picture directly; it is only shown after this.
+                long targetView = ctx.host().external() ? dev.comfyfluffy.caustica.rt.host.RtHosts.frameTargetView()
+                        : vkImageView(RtUiOverlay.beginCompositeLayer(main).getColorTextureView());
                 if (targetView == 0L) {
                     CausticaMod.LOGGER.warn("World overlay: UI overlay target has no Vulkan image view; skipping");
                     return;
@@ -104,6 +107,7 @@ public final class RtWorldOverlay {
             }
         } catch (Throwable t) {
             failed = true;
+            dev.comfyfluffy.caustica.rt.host.RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.OVERLAY, "world overlays failed and are off for this session", t);
             CausticaMod.LOGGER.error("World overlay failed; disabling for this session", t);
         } finally {
             framePool.endFrame(ctx, graphicsUse);
@@ -134,7 +138,7 @@ public final class RtWorldOverlay {
     }
 
     private void record(RtContext ctx, List<RtOverlayFeature> ready, long targetView, int width, int height) {
-        var encoder = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice().createCommandEncoder()).caustica$getBackend();
+        var encoder = ctx.host().commands();
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // host vertex writes visible

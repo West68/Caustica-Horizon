@@ -27,7 +27,7 @@ public final class RtDlssFg {
     public static final RtDlssFg INSTANCE = new RtDlssFg();
 
     public static boolean enabled() {
-        return CausticaConfig.Rt.Fg.ENABLED.value() && dev.comfyfluffy.caustica.rt.RtComposite.enabled();
+        return CausticaConfig.Rt.Fg.ENABLED.value() && dev.comfyfluffy.caustica.rt.RtComposite.enabled() && !dev.comfyfluffy.caustica.rt.host.RtHosts.external();
     }
 
     private NgxLibrary lib;
@@ -96,7 +96,7 @@ public final class RtDlssFg {
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
             return;
         }
-        NgxLibrary l = NgxRuntime.INSTANCE.acquire(device);
+        NgxLibrary l = NgxRuntime.INSTANCE.acquire(device.vkDevice());
         if (l == null) {
             return; // NGX not up yet; try again next tick
         }
@@ -125,7 +125,7 @@ public final class RtDlssFg {
         }
         try {
             if (lib == null) {
-                lib = NgxRuntime.INSTANCE.acquire(device);
+                lib = NgxRuntime.INSTANCE.acquire(device.vkDevice());
             }
             if (lib == null || !lib.hasDlssg()) {
                 throw new IllegalStateException("NGX/DLSSG unavailable; cannot create FG feature");

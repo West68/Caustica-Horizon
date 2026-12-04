@@ -76,7 +76,16 @@ public final class RtParticleCapture implements VertexConsumer {
         // ITRP weather writes dark neutral streaks; retain the original alpha/shape, not blue cubes.
         // A small coverage, not a dark opaque wall. Snow and ordinary particles keep their colours.
         int tint=rainStyle ? (Math.round((color>>>24)*.18f)<<24)|0xB0B4B8 : color;
-        if((quadVertex++&3)==0)skipQuad=!rainStyle && (color>>>24)<64;
+        if((quadVertex++&3)==0) {
+            int alpha=color>>>24;
+            // Weather snow fades with the rain level. One fixed cutoff made every column pop in or out at the
+            // same moment while it started or stopped snowing. Each column gets its own fixed cutoff instead,
+            // so the snowfall thins out column by column, and a column never blinks while the alpha moves.
+            int cutoff=snowStyle ? 4+(int)(columnHash(x,z)*60f) : 64;
+            boolean faint=!rainStyle && alpha<cutoff;
+            skipQuad=faint && !dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.keepFaint(); // debug view 24 keeps them
+            if(!rainStyle)dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.quad(snowStyle,skipQuad);
+        }
         if(skipQuad){pending=false;return;}
         int before=out.prim.size();
         out.addVertex(x, y, z, tint, u, v, 0, 0, 0f, 0f, 0f);
@@ -94,6 +103,13 @@ public final class RtParticleCapture implements VertexConsumer {
                 out.prim.set(p+9,Float.intBitsToFloat(Float.floatToRawIntBits(out.prim.getFloat(p+9))|32768));
         }
         pending = false;
+    }
+
+    /** 0..1, fixed for a weather column (its first corner, in the rebased space). */
+    static float columnHash(float px,float pz) {
+        int h=(int)Math.floor(px*2f)*0x27d4eb2d ^ (int)Math.floor(pz*2f)*0x165667b1;
+        h^=h>>>15;h*=0x2c1b3c6d;h^=h>>>12;h*=0x297a2d39;h^=h>>>15;
+        return (h>>>8)/16777216f;
     }
 
     @Override

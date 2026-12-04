@@ -55,7 +55,7 @@ public final class DistantHorizonsCompat {
     private static void prepareInputs(RtContext ctx,Matrix4fc worldProjection,Matrix4fc view,float jitterX,float jitterY,
             int renderWidth,int renderHeight) {
         textures=NONE;
-        if(!INSTALLED || failed || !CausticaConfig.Rt.Visuals.DH_LODS.value()
+        if(!INSTALLED || failed || !CausticaConfig.Rt.Visuals.DH_LODS.value() || dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh")
                 || !VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame())return;
         try {
             if(api==null)api=new Api();
@@ -115,6 +115,7 @@ public final class DistantHorizonsCompat {
             if(!logged) {logged=true;CausticaMod.LOGGER.info("DH 3.3.3 Vulkan LOD inputs ready: {}x{}, raster-only; no far TLAS",color.getWidth(0),color.getHeight(0));}
         } catch(Throwable t) {
             capturing=false;failed=true;textures=NONE;
+            dev.comfyfluffy.caustica.rt.host.RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN, "the Distant Horizons bridge failed and is off", t);
             CausticaMod.LOGGER.error("DH optional bridge disabled; Caustica RT remains active",t);
         }
     }

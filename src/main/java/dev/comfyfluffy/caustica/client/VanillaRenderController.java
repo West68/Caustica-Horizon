@@ -237,6 +237,7 @@ public final class VanillaRenderController {
 			return;
 		}
 		CausticaMod.LOGGER.info("Vanilla world cancellation inactive: {}", reason);
+		dev.comfyfluffy.caustica.rt.host.RtHosts.waiting(reason);
 		this.lastLoggedInactiveReason = reason;
 	}
 }

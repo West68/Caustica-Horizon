@@ -20,7 +20,7 @@ import net.minecraft.network.chat.Component;
  * runtime setting: the initial value is read from the current config, and the value-update listener writes
  * back through {@code set(...)} so changes take effect on the next frame.
  *
- * <p>Only settings the renderer re-reads per-frame are exposed here — toggles that would require a device or
+ * <p>Only settings the renderer re-reads per-frame are exposed here 鈥?toggles that would require a device or
  * buffer-pool rebuild (worker threads, OMM, max-entity capacities, PBR material flags) are intentionally
  * left to the {@code -Dcaustica.*} startup surface. DLSS-RR quality is the exception: the render resolution
  * is queried from NGX for the chosen quality mode on every resize (see
@@ -305,7 +305,7 @@ public final class RtVideoOptions {
     /** Angle slider for a radians-stored setting; {@code scale} 10 = tenths of a degree, 1 = whole degrees. */
     private static OptionInstance<Integer> degrees(String key, FloatSetting setting, int low, int high, int scale) {
         return new OptionInstance<>(key, tip(key + ".tooltip"),
-            (caption, v) -> Options.genericValueLabel(caption, Component.literal(scale == 1 ? v + "°" : String.format(Locale.ROOT, "%.1f°", v / (double) scale))),
+            (caption, v) -> Options.genericValueLabel(caption, Component.literal(scale == 1 ? v + "掳" : String.format(Locale.ROOT, "%.1f掳", v / (double) scale))),
             new OptionInstance.IntRange(low, high),
             Math.clamp(Math.round((float) Math.toDegrees(setting.value()) * scale), low, high),
             v -> setting.set(v / (float) scale));
@@ -619,7 +619,7 @@ public final class RtVideoOptions {
         return new OptionInstance<>(
             "caustica.options.rt.sunSize",
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.sunSize.tooltip")),
-            (caption, tenths) -> Options.genericValueLabel(caption, Component.literal(String.format("%.1f°", tenths / 10.0))),
+            (caption, tenths) -> Options.genericValueLabel(caption, Component.literal(String.format("%.1f掳", tenths / 10.0))),
             new OptionInstance.IntRange(1, 50),
             initialTenths,
             tenths -> setting.set(tenths / 10.0f));
@@ -639,7 +639,7 @@ public final class RtVideoOptions {
 
     // NVSDK_NGX_PerfQuality_Value, ordered performance -> quality for the slider. Per NVIDIA's DLSS-RR
     // programming guide, Ray Reconstruction only supports Performance(0), Balanced(1), Quality(2),
-    // Ultra-Performance(3), and DLAA(5) — Ultra Quality(4) is not a valid PerfQualityValue for RR (its
+    // Ultra-Performance(3), and DLAA(5) 鈥?Ultra Quality(4) is not a valid PerfQualityValue for RR (its
     // optimal-settings query returns a zeroed render size for it) and is deliberately excluded here.
     private static final List<Integer> DLSS_QUALITY_ORDER = List.of(3, 0, 1, 2, 5);
 
@@ -735,8 +735,8 @@ public final class RtVideoOptions {
             // CycleButton (used for Enum values) already prepends "caption: " itself (DisplayState.
             // NAME_AND_VALUE), so this must return only the value's text, not caption + value again.
             (caption, value) -> Component.translatable("caustica.options.rt.debugView." + value),
-            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20), Codec.INT),
-            Math.clamp(setting.value(), 0, 20),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33), Codec.INT),
+            Math.clamp(setting.value(), 0, 33),
             setting::set);
     }
 

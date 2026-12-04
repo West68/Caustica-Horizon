@@ -82,6 +82,12 @@ public final class RtMemoryResidency {
                 budgetEnabled, priorityEnabled, pageableEnabled);
     }
 
+    /** The external device only uses VK_EXT_memory_budget. */
+    public static void configureExternal(boolean budget) {
+        budgetEnabled = budget;
+        priorityEnabled = pageableEnabled = false;
+    }
+
     private static boolean add(List<String> extensions, String name) {
         if (!extensions.contains(name)) extensions.add(name);
         return true;

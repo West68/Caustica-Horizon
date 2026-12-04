@@ -16,7 +16,8 @@ public Prim dhPrimitive(DhPackedQuad q){
     p.flags=2048u|((q.meta&(1u<<19))!=0u?4096u:0u)|((q.meta&(1u<<20))!=0u?8192u:0u)
            |(materialClass==1u?16384u:0u)|(materialClass==2u?32768u:0u)
            |(((q.meta>>23)&15u)<<16) // bits 16-19: DH block light level of the face
-           |((q.meta&(1u<<27))!=0u?(1u<<20):0u); // bit 20: leaves/grass (DH LEAVES/GRASS material)
+           |((q.meta&(1u<<27))!=0u?(1u<<20):0u) // bit 20: leaves/grass (DH LEAVES/GRASS material)
+           |((q.meta&(1u<<28))!=0u?(1u<<21):0u); // bit 21: snow/sand/terracotta, stays dry in the rain
     p.aux0=d;p.aux1=q.meta&65535u;
     return p;
 }

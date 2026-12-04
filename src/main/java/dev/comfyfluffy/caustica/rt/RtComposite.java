@@ -85,7 +85,8 @@ public final class RtComposite {
     public static final RtComposite INSTANCE = new RtComposite();
 
     public static boolean enabled() {
-        return CausticaConfig.Rt.ENABLED.value() && RtDeviceBringup.REQUESTED_AT_STARTUP;
+        return CausticaConfig.Rt.ENABLED.value() && RtDeviceBringup.REQUESTED_AT_STARTUP
+                && !dev.comfyfluffy.caustica.rt.host.RtHosts.failed();
     }
 
     // WorldPushData and its serializer are generated from Slang's reflected Std430DataLayout. Java never
@@ -141,7 +142,7 @@ public final class RtComposite {
     }
 
     // Finite sun/moon angular sizes let NEE shadow rays sample the light disk (soft, contact-hardening
-    // penumbrae). Radii in degrees; the real sun/moon are ~0.27°, but a touch larger reads pleasantly.
+    // penumbrae). Radii in degrees; the real sun/moon are ~0.27掳, but a touch larger reads pleasantly.
     private static final int WATER_ANCHOR_MASK = 4095;
     private static final Identifier SUN_ID = Identifier.withDefaultNamespace("sun");
     private static final Identifier[] MOON_IDS = createMoonIds();
@@ -194,7 +195,7 @@ public final class RtComposite {
     private static final int SKY_LUT_MARKER = 0x5C7A1000;
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
-    // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
+    // rebuild it once the NEW atlas is in place 鈥?detected by the atlas view handle changing away from
     // boundBlockAlbedoAtlasHandle to a fresh non-zero value (MC's deferred free keeps the old handle live for a few
     // frames, so "handle != 0" alone isn't enough to tell old from new).
     private volatile boolean reloadRebindRequested;
@@ -243,7 +244,7 @@ public final class RtComposite {
     // Same idea as fgHudlessImage but for the HDR present path: a copy of hdrDisplayImage taken in
     // presentHdr right before its own combined-UI composite dispatch overwrites it in place (see
     // captureFgHdrHudless). Already PQ-encoded (same as hdrDisplayImage), so this is a plain image copy, not
-    // a format conversion — DLSS-FG requires a display-ready EOTF-encoded [0,1] signal (its programming
+    // a format conversion 鈥?DLSS-FG requires a display-ready EOTF-encoded [0,1] signal (its programming
     // guide explicitly disallows scRGB), and PQ is exactly that.
     private RtImage fgHdrHudlessImage;
     // Step C.2: composites the combined UI overlay over hdrDisplayImage at paper white, just before present.
@@ -265,7 +266,7 @@ public final class RtComposite {
     private RtImage sdrPresentImage;
     // DLSS Frame Generation: per-generated-frame interpolated output images (backbuffer size/format), and
     // the jitter-free reprojection matrices derived from the MV view-projections each frame. In HDR mode
-    // these hold DLSSG's raw PQ-encoded output, which is blitted straight to the (PQ) swapchain — no decode
+    // these hold DLSSG's raw PQ-encoded output, which is blitted straight to the (PQ) swapchain 鈥?no decode
     // needed since the swapchain itself is PQ-native.
     private RtImage[] fgInterp = new RtImage[0];
     private int fgInterpW = -1;
@@ -290,6 +291,9 @@ public final class RtComposite {
     // Free resolution: DLSS-RR writes here (smaller than the display), then it is stretched into rrOutput.
     private RtImage rrMid;
     private dev.comfyfluffy.caustica.rt.pipeline.RtFreeResUpscalePipeline freeResUpscale;
+    private dev.comfyfluffy.caustica.rt.pipeline.RtSkyFixupPipeline skyFixup;
+    private boolean skyFixupFailed;
+    private boolean view26Warned;
     private int midW = -1, midH = -1;
     private final RtExposure exposure = new RtExposure();
     private final WetnessHistory wetnessHistory = new WetnessHistory();
@@ -353,13 +357,12 @@ public final class RtComposite {
     private float moonV1 = 1f;
 
     // Per-frame TLAS resources, rebuilt in place from a small ring of persistent slots (see
-    // RtAccel.TlasRing — replaces the old create-and-defer-destroy-per-frame churn whose VMA slow path
+    // RtAccel.TlasRing 鈥?replaces the old create-and-defer-destroy-per-frame churn whose VMA slow path
     // showed up as rare multi-ms prepareTlas spikes).
     private final RtAccel.TlasRing tlasRing = new RtAccel.TlasRing();
 
     // This frame's TLAS handle, published after prepareTlas so the world-overlay pass (block outline's
-    // rayQueryEXT occlusion test) can bind the exact same acceleration structure the primary trace used —
-    // same-queue submission order (RtWorldOverlay's transient buffer runs later, same graphics queue)
+    // rayQueryEXT occlusion test) can bind the exact same acceleration structure the primary trace used 鈥?    // same-queue submission order (RtWorldOverlay's transient buffer runs later, same graphics queue)
     // makes the TLAS build's writes visible without an extra semaphore, matching every other overlay
     // feature's reliance on in-order queue execution for this frame's world content.
     private volatile long currentTlasHandle;
@@ -441,7 +444,7 @@ public final class RtComposite {
 
     /**
      * The frame's forward camera-relative view-projection (jitter-free), exactly what {@code world.rgen}
-     * traced with — overlay raster passes ({@code dev.comfyfluffy.caustica.rt.overlay}) reuse it so their content lands
+     * traced with 鈥?overlay raster passes ({@code dev.comfyfluffy.caustica.rt.overlay}) reuse it so their content lands
      * pixel-exact on the RT image. Valid after {@code updateMotion} ran this frame; do not mutate.
      */
     private final org.joml.Vector3f schematicLight = new org.joml.Vector3f(0,1,0);
@@ -462,7 +465,7 @@ public final class RtComposite {
      * render (before any RT work). Critical for menu/no-world frames: {@link #composite()} is only called
      * while a level is rendering ({@code WorldRenderScaler} opens its window in {@code renderLevel}), so on
      * menu frames {@code composite} never runs and {@code hdrWrittenThisFrame} would otherwise keep its stale
-     * {@code true} from the last world frame — presenting a black/stale HDR image behind the menu. Clearing it
+     * {@code true} from the last world frame 鈥?presenting a black/stale HDR image behind the menu. Clearing it
      * here every frame makes {@link #isHdrPresentActive()} false on menu frames so the SDR convert-present path
      * runs instead.
      */
@@ -497,7 +500,7 @@ public final class RtComposite {
     /** WorldPush.risCandidates: candidate count, bit 16 = camera-visible surface only (light mode). */
     private static int risPush() {
         return switch (CausticaConfig.Rt.Lights.MODE.value()) {
-            case 1 -> 4 | 1 << 16;
+            case 1 -> 4 | 1 << 16; // camera surface only
             case 2 -> CausticaConfig.Rt.Lights.RIS_CANDIDATES.value() & 0xffff;
             default -> 0;
         };
@@ -518,8 +521,7 @@ public final class RtComposite {
         if (ctx == null) {
             throw new IllegalStateException("RT context disappeared before graphics use completed");
         }
-        var encoder = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice()
-                .createCommandEncoder()).caustica$getBackend();
+        var encoder = ctx.host().commands();
         ctx.gpuExecutor().endGraphicsUse(encoder, graphicsUse);
         pendingGraphicsUse = null;
     }
@@ -547,18 +549,21 @@ public final class RtComposite {
             return false;
         }
         ctx.gpuExecutor().throwIfFailed();
-        // Count-bounded terrain streaming (dispatch/drain/build kick) runs here once per render frame — before
+        // Count-bounded terrain streaming (dispatch/drain/build kick) runs here once per render frame 鈥?before
         // the ready gate below, because it is what MAKES terrain ready during the initial fill.
         try {
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN, "streaming terrain");
             RtTerrain.frame(ctx);
+            dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN);
         } catch (Throwable t) {
+            dev.comfyfluffy.caustica.rt.host.RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN, "terrain streaming failed", t);
             ctx.gpuExecutor().throwIfFailed();
             failed = true;
             CausticaMod.LOGGER.error("RT terrain streaming failed; reverting to vanilla path", t);
             return false;
         }
         if (RtTerrain.currentOrNull() == null || !frameCaptured || Minecraft.getInstance().level == null) {
-            // No world this frame (incl. after quitting to the title — terrain residency + frameCaptured can
+            // No world this frame (incl. after quitting to the title 鈥?terrain residency + frameCaptured can
             // linger until an explicit invalidate, which would otherwise present a stale/empty HDR image as a
             // black menu background). Skip RT so the present path falls back to vanilla SDR / the PQ SDR
             // convert path, which shows the menu + panorama correctly.
@@ -571,7 +576,7 @@ public final class RtComposite {
             // A resource reload re-stitches the block atlas. We've already torn down the world pipeline
             // (onResourceReloadStart) so nothing references the old atlas, but MC's deferred free keeps the
             // old view handle live for a few frames, then swaps in the new atlas (whose GPU upload may lag,
-            // leaving the handle 0 transiently). Skip RT — vanilla renders — until the handle becomes a
+            // leaving the handle 0 transiently). Skip RT 鈥?vanilla renders 鈥?until the handle becomes a
             // fresh, non-zero value different from what we last bound; only then rebuild against it.
             if (reloadRebindRequested) {
                 long atlas = blockAlbedoAtlasView();
@@ -599,8 +604,10 @@ public final class RtComposite {
                 loggedActive = true;
                 CausticaMod.LOGGER.info("RT composite active (terrain): {}x{}, RT output replaces the world target", width, height);
             }
+            dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.FRAME);
             return true;
         } catch (Throwable t) {
+            dev.comfyfluffy.caustica.rt.host.RtHosts.errorInCurrentStep("building a frame failed", t);
             ctx.gpuExecutor().throwIfFailed();
             // One bad frame must not end path tracing for the session. A pickup particle whose render
             // state throws used to do exactly that: this latch is permanent, so the world stayed on the
@@ -620,11 +627,11 @@ public final class RtComposite {
 
     /**
      * Bring the world pipeline + LabPBR atlases up as soon as we're in a world and the block atlas is
-     * loaded — <em>before</em> terrain tessellates — so the immutable material snapshot is available to
+     * loaded 鈥?<em>before</em> terrain tessellates 鈥?so the immutable material snapshot is available to
      * the first worker section. Driven from the client tick ahead of {@link RtTerrain#update}. No-op once
      * the pipeline exists, while a reload rebuild is pending (the reload path rebuilds against the new
      * atlas), or until we're in a world with the atlas ready. The heavy {@code _s}/{@code _n} atlases are
-     * deliberately not built at the menu — only once a world is entered.
+     * deliberately not built at the menu 鈥?only once a world is entered.
      */
     public void ensureResourcesReady(RtContext ctx) {
         if (failed || worldPipeline != null || reloadRebindRequested) {
@@ -637,6 +644,7 @@ public final class RtComposite {
             ensureWorld(ctx);
         } catch (Throwable t) {
             failed = true;
+            dev.comfyfluffy.caustica.rt.host.RtHosts.errorInCurrentStep("creating the pipeline and materials failed", t);
             CausticaMod.LOGGER.error("RT resource bring-up failed; reverting to vanilla path", t);
         }
     }
@@ -644,6 +652,8 @@ public final class RtComposite {
     private RtPipeline ensureWorld(RtContext ctx) {
         if (worldPipeline == null) {
             bindlessTextureCapacity = RtEntityTextures.descriptorCapacity();
+            dev.comfyfluffy.caustica.rt.host.RtHosts.riskyWork();
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TRACE, "creating the ray tracing pipeline");
             worldPipeline = RtPipeline.create(ctx, dev.comfyfluffy.caustica.client.DistantHorizonsCompat.shaderVariant(RtDeviceBringup.worldRaygenShader()),
                     new String[]{"world.rmiss.spv"}, "world.rchit.spv", "world.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true);
@@ -689,6 +699,7 @@ public final class RtComposite {
      * the shared material registry, and invalidates old-epoch geometry before tracing resumes.
      */
     private void bindWorldTextures(RtContext ctx) {
+        dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.MATERIALS, "building materials and binding textures");
         long sampler = atlasSampler(ctx);
         long atlasView = blockAlbedoAtlasView();
         boundBlockAlbedoAtlasHandle = atlasView; // remember what we bound so a reload can detect the new atlas
@@ -721,6 +732,7 @@ public final class RtComposite {
         // incrementally displaying old UVs/IDs against the new atlas/table.
         RtTerrain.requestFullClear();
         materialEpochTraceGate = true;
+        dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.MATERIALS);
     }
 
     private void refreshMaterialBindingsIfNeeded(RtContext ctx) {
@@ -757,9 +769,9 @@ public final class RtComposite {
      * Hooked at the HEAD of {@link net.minecraft.client.Minecraft#reloadResourcePacks()} (mixin). A
      * resource reload re-stitches the block atlas (and reloads entity textures): MC frees the old GPU
      * images via its deferred destruction queue, which refuses while any descriptor set still references
-     * them ("in use by VkDescriptorSet" → device lost). So we drain in-flight frames and then <b>destroy
-     * the world pipeline outright</b> — dropping every descriptor reference (block atlas binding 2 +
-     * bindless set) — so MC can free its textures cleanly. The pipeline is cheap to rebuild (no terrain
+     * them ("in use by VkDescriptorSet" 鈫?device lost). So we drain in-flight frames and then <b>destroy
+     * the world pipeline outright</b> 鈥?dropping every descriptor reference (block atlas binding 2 +
+     * bindless set) 鈥?so MC can free its textures cleanly. The pipeline is cheap to rebuild (no terrain
      * re-upload); {@code ensureWorld} recreates it on the first world frame after the reload, once the new
      * atlas is ready (gated in {@link #composite}). The new material epoch clears terrain before trace.
      */
@@ -841,6 +853,10 @@ public final class RtComposite {
             rrMid.destroy();
             rrMid = null;
         }
+        if (skyFixup != null) {
+            skyFixup.destroy();
+            skyFixup = null;
+        }
         if (freeResUpscale != null) {
             freeResUpscale.destroy();
             freeResUpscale = null;
@@ -855,7 +871,7 @@ public final class RtComposite {
                 && displayW == width && displayH == height
                 && renderSizeRrEnabled == rrEnabled && renderSizeSrMode == RtDlssRr.srOnly() && renderSizeRrQuality == rrQuality
                 && hdrTargetEnabled == hdrEnabled) {
-            boolean wantBloom=CausticaConfig.Rt.Look.ITRP.value() && CausticaConfig.Rt.Look.BLOOM.value()>0;
+            boolean wantBloom=CausticaConfig.Rt.Look.ITRP.value() && CausticaConfig.Rt.Look.BLOOM.value()>0 && !dev.comfyfluffy.caustica.rt.host.RtHosts.off("bloom");
             if(wantBloom!=bloomTargetEnabled) {ctx.waitIdle();targetsReady=false;bindDisplayTargets(ctx,wantBloom);targetsReady=true;}
             return;
         }
@@ -985,15 +1001,22 @@ public final class RtComposite {
 
     private void recordFrame(RtContext ctx, RtPipeline active, GpuTexture nativeColor) {
         long cpuRecordStart = System.nanoTime();
-        long dstImage = vkImage(nativeColor);
-        var encoder = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice().createCommandEncoder()).caustica$getBackend();
+        long dstImage = ctx.host().beginFrame(nativeColor, displayW, displayH);
+        var encoder = ctx.host().commands();
+        dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.FRAME, "preparing the frame");
         // DH may recreate targets and submit Minecraft work; do this before owning an unfinished transient CB.
         // RR drives the upscale: trace + jitter at render res, DLSS-RR denoises+upscales to display.
         // Jitter is suppressed for the no-RR reference and for the debug guide views (raw inspection).
         int debugView = debugView();
+        if (debugView == 26 && CausticaConfig.Rt.Lights.MODE.value() == 0 && !view26Warned) {
+            view26Warned = true;
+            CausticaMod.LOGGER.warn("[Caustica RT] view 26: light sampling (lights.mode) is off, so block lights are never sampled "
+                    + "and cast no parallax shadow; the view shows blue. Set light sampling to per-chunk (1) or hierarchical (2).");
+        }
         // Views 1-9 inspect raw guide buffers; 10+ are lighting breakdowns that keep the normal RR/cache path.
-        boolean guideView = debugView != 0 && (debugView < 10 || (debugView >= 13 && debugView <= 16) || debugView == 20);
-        boolean rrPath = RtDlssRr.enabled() && !guideView;
+        boolean guideView = debugView != 0 && (debugView < 10 || (debugView >= 13 && debugView <= 16) || debugView == 20
+                || debugView == RtSnowDiagnostics.VIEW_MASK || debugView == 25 || debugView == 26 || debugView == 31 || debugView == 32);
+        boolean rrPath = RtDlssRr.enabled() && !guideView && !RtDlssRr.INSTANCE.unavailable();
         float jitterX = 0f;
         float jitterY = 0f;
         if (rrPath) {
@@ -1026,10 +1049,10 @@ public final class RtComposite {
             ByteBuffer push = MemoryUtil.memByteBuffer(pushBuf.mapped, WORLD_PUSH_SIZE);
             frameInvViewProj.set(frameProjection).mul(frameViewRotation).invert();
             // flags: PBR BRDF (bit 1, always on) + camera-in-water (so the path tracer starts in the water
-            // medium when the eye is submerged, fixing the air→water first-segment orientation).
+            // medium when the eye is submerged, fixing the air鈫抴ater first-segment orientation).
             int flags = 0b10;
             if (!CausticaConfig.Rt.Visuals.ORE_EMISSION.value()) flags |= 65536;
-            if(CausticaConfig.Rt.Visuals.DH_LODS.value() && CausticaConfig.Rt.Visuals.DH_SECONDARY.value())flags|=4096;
+            if(CausticaConfig.Rt.Visuals.DH_LODS.value() && CausticaConfig.Rt.Visuals.DH_SECONDARY.value() && !dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh"))flags|=4096;
             if(Boolean.getBoolean("caustica.test.dhHitMarker"))flags|=8192;
             // Test-only A/B keeps identical rays/quality and toggles only unused hit shading.
             if (!Boolean.getBoolean("caustica.test.fullReflectionGuides")) flags |= 16384;
@@ -1088,9 +1111,12 @@ public final class RtComposite {
             // generations are reclaimed by graphics-timeline completion.
             // Entity BLASes are built inline below and merged into the per-frame TLAS. geomTableAddr
             // feeds the hit shader entity path (per-prim normal/tint) and motion vectors.
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.ENTITIES, "collecting entities");
             RtEntities.FrameEntities fe = RtEntities.INSTANCE.beginFrame(ctx, terrain.staticInstances(),
                     terrain.blockX, terrain.blockY, terrain.blockZ, camX, camY, camZ, frameProjection, frameViewRotation);
             frameEntities = fe;
+            if (RtEntities.enabled()) dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.ENTITIES);
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.FRAME, "filling the shader parameters");
             if (RtEntities.INSTANCE.rainVeilActive()) flags |= 1 << 20; // world.rgen: run the rain-veil transmittance query
             if (!CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value()) flags |= 1 << 21; // world.rahit: A/B off
             if (CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS.value()) flags |= 1 << 23; // world.rchit: redstone/emerald/lapis blocks emit
@@ -1098,7 +1124,7 @@ public final class RtComposite {
             if (CausticaConfig.Rt.Visuals.UNDERWATER_FOG.value() == 1) flags |= 1 << 22; // world.rgen: simple underwater fog
             // Block-breaking overlay: resolves each destroy-stage RenderType's texture into the
             // SAME bindless entity-texture array (destroy_stage_N.png is a standalone Sampler0 texture,
-            // not a block-atlas sprite — see ModelBakery.BREAKING_LOCATIONS/DESTROY_TYPES), so any newly
+            // not a block-atlas sprite 鈥?see ModelBakery.BREAKING_LOCATIONS/DESTROY_TYPES), so any newly
             // resolved slot rides along with the uploadPending() call right below.
             BreakEntry[] breaking = breakingEntries(terrain);
             SkyPush sky = skyPush();
@@ -1135,12 +1161,12 @@ public final class RtComposite {
             long torchGuideAddress = CausticaConfig.Rt.Visuals.TORCH_BRIGHTNESS.value()>0 && CausticaConfig.Rt.Visuals.EMISSION.value()>0
                     ? torchGuidance.update(ctx, terrain, camX, camY, camZ) : 0L;
             RadianceCache cache = null;
-            if (CausticaConfig.Rt.Composite.RADIANCE_CACHE.value() && !guideView) {
+            if (CausticaConfig.Rt.Composite.RADIANCE_CACHE.value() && !guideView && !dev.comfyfluffy.caustica.rt.host.RtHosts.off("cache")) {
                 if (radianceCache == null) radianceCache = RadianceCache.create(ctx);
                 radianceCache.observeLevel(level);
                 cache = radianceCache;
             }
-            boolean skyLutOn = CausticaConfig.Rt.Composite.SKY_LUT.value() && !guideView;
+            boolean skyLutOn = CausticaConfig.Rt.Composite.SKY_LUT.value() && !guideView && !dev.comfyfluffy.caustica.rt.host.RtHosts.off("sky-lut");
             if (skyLutOn && skyLut == null) {
                 skyLut = ctx.createBuffer((long) SKY_LUT_W * SKY_LUT_H * 16L, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                         false, "sky radiance LUT");
@@ -1212,7 +1238,7 @@ public final class RtComposite {
                     RtDimensionEnvironment.netherLighting(level, cameraBlockPos, dimension),
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
-                    // device addresses themselves are pc.light*Addr — every 64-bit address lives in the
+                    // device addresses themselves are pc.light*Addr 鈥?every 64-bit address lives in the
                     // push-constant block now, not here.
                     new Float4(terrain.lightRebaseOffsetX(), terrain.lightRebaseOffsetY(),
                             terrain.lightRebaseOffsetZ(), terrain.lightInvGlobalPowerSum()),
@@ -1252,7 +1278,11 @@ public final class RtComposite {
             ).write(push);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             // Upload any entity textures registered this frame into the bindless set before the trace.
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TEXTURES, "binding new entity textures");
             RtEntityTextures.INSTANCE.uploadPending(active, atlasSampler(ctx));
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.ACCEL, "preparing acceleration structures");
+            // GPU timing "scene": waving foliage, entity BLAS and the TLAS build, up to the trace.
+            EnhancedGpuTimings.mark(cmd,0,frameCounter);
             // Waving foliage: deform nearby foliage sections and refit their BLAS before the TLAS build.
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.waving")) {
                 RtFrameStats.FRAME.count("wavingSections",
@@ -1276,6 +1306,7 @@ public final class RtComposite {
                 RtAccel.recordTlasBuild(ctx, cmd, frameTlas);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build visible to the trace
+            dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.ACCEL);
 
             RtMaterialRegistry.INSTANCE.updateAnimatedFrames(); // animated PBR maps follow the atlas frame
             // Push the BDA ring slot's address plus the small hot subset used directly by the shaders.
@@ -1290,7 +1321,6 @@ public final class RtComposite {
                     terrain.lightLocalAliasBufferAddress(), terrain.lightGridCellBufferAddress(),
                     terrain.lightGridSpanBufferAddress(),
                     (int) frameCounter, debugView).write(pushConstants);
-            EnhancedGpuTimings.mark(cmd,0,frameCounter);
             EnhancedGpuTimings.mark(cmd,1,frameCounter);
             if (skyLutOn) {
                 // Build this frame's sky LUT (one exact miss per texel) before any pass samples it.
@@ -1358,6 +1388,19 @@ public final class RtComposite {
                 }
             }
 
+            // Night sky: DLSS-RR keeps old silhouettes in the featureless dark sky (trails when turning).
+            // Clear-sky pixels get the raw trace colour back; it is a noise-free miss colour.
+            if (rrDone && nightStrength > 0f && !skyFixupFailed && debugView != 28) { // 28: fix off (A/B), 27: show its area
+                try {
+                    if (skyFixup == null) skyFixup = dev.comfyfluffy.caustica.rt.pipeline.RtSkyFixupPipeline.create(ctx);
+                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    skyFixup.setImages(rrTarget.view, output.view, gAlbedo.view);
+                    skyFixup.dispatch(cmd, rrTarget.width, rrTarget.height, (debugView == 27 ? -1f : 1f) * Math.min(1f, nightStrength));
+                } catch (RuntimeException e) {
+                    skyFixupFailed = true;
+                    CausticaMod.LOGGER.warn("night sky fixup disabled", e);
+                }
+            }
             if (rrDone && rrMid != null) {
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
                 // Free resolution: Lanczos-2 + contrast-limited sharpen stretch of the DLSS output to the screen.
@@ -1379,7 +1422,7 @@ public final class RtComposite {
 
             EnhancedGpuTimings.mark(cmd,3,frameCounter);
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw
-            // pre-RR trace: RR has no notion of exposure (DLSS-RR Integration Guide §3.7 — ignore
+            // pre-RR trace: RR has no notion of exposure (DLSS-RR Integration Guide 搂3.7 鈥?ignore
             // exposure/auto-exposure/sharpness entirely for RR), so this is purely our own metering
             // choice, independent of RR's pipeline placement. Metering the noisy pre-RR buffer made
             // the histogram's log-luminance average biased by Monte-Carlo noise (Jensen's inequality
@@ -1425,6 +1468,23 @@ public final class RtComposite {
                         dstImage, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, displayW, displayH));
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            if (ctx.host().external() && gAlbedo != null) {
+                // OpenGL overlays (schematics, MiniHUD, ...) test against the traced depth (alpha). The traced
+                // images are stored bottom row first like OpenGL's (the picture itself is copied unflipped above).
+                long sharedDepth = dev.comfyfluffy.caustica.rt.host.RtHosts.frameDepthImage(gAlbedo.width, gAlbedo.height);
+                if (sharedDepth != 0L) {
+                    VkImageBlit.Buffer flip = VkImageBlit.calloc(1, stack);
+                    flip.srcSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+                    flip.srcOffsets(0).set(0, 0, 0);
+                    flip.srcOffsets(1).set(gAlbedo.width, gAlbedo.height, 1);
+                    flip.dstSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+                    flip.dstOffsets(0).set(0, 0, 0);
+                    flip.dstOffsets(1).set(gAlbedo.width, gAlbedo.height, 1);
+                    VK10.vkCmdBlitImage(cmd, gAlbedo.image, VK10.VK_IMAGE_LAYOUT_GENERAL, sharedDepth,
+                            VK10.VK_IMAGE_LAYOUT_GENERAL, flip, VK10.VK_FILTER_NEAREST);
+                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                }
+            }
             EnhancedGpuTimings.mark(cmd,6,frameCounter);
         }
         if (VK10.vkEndCommandBuffer(cmd) != VK10.VK_SUCCESS) {
@@ -1432,7 +1492,8 @@ public final class RtComposite {
         }
         EnhancedGpuTimings.cpuCompositeRecord(System.nanoTime() - cpuRecordStart);
         long submitStart = System.nanoTime();
-        encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        encoder.execute(cmd); // deferred into the frame's submission 鈥?correct for per-frame work
+        ctx.host().pictureReady();
         EnhancedGpuTimings.cpuCompositeSubmit(System.nanoTime() - submitStart);
         // Do not attach a merely reserved token: failed recording may never signal it. Once execute succeeds,
         // every owner in this frame's manifest is protected through the final overlay consumer.
@@ -1441,7 +1502,7 @@ public final class RtComposite {
 
     /**
      * Block-breaking overlay: mirrors vanilla's {@code ClientLevel.destructionProgress()} (populated
-     * by network packets, independent of the cancelled {@code LevelRenderer.render()} — see
+     * by network packets, independent of the cancelled {@code LevelRenderer.render()} 鈥?see
      * [[rt-native-overlay-tier1]]) into the push's {@code breaking[]} list, so {@code world.rchit} can blend
      * the matching destroy-stage crack texture into a hit terrain block's albedo. Each block's own
      * destroy-stage texture ({@code minecraft:textures/block/destroy_stage_N.png}, resolved via
@@ -1509,7 +1570,7 @@ public final class RtComposite {
         float[] trans = new float[3];
         if (sunY > -0.05f) {
             // Sun stays the NEE light through the whole sunset: its colour/intensity is the atmosphere's
-            // own transmittance (same Rayleigh+Mie+ozone march as the sky shader — see
+            // own transmittance (same Rayleigh+Mie+ozone march as the sky shader 鈥?see
             // atmosphereTransmittance), so it whitens overhead and reddens+dims into the horizon on
             // exactly the curve the visible sky follows. The old hand-tuned warmth ramp switched to the
             // moon at sunY == 0 while the sun was still at ~16% strength, which read as a hard light pop
@@ -1524,7 +1585,7 @@ public final class RtComposite {
             rb = sunPeak * trans[2] * fade;
             lightRadius = CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS.value();
         } else {
-            // Moon: dim cool light, ramping up from zero at the sun→moon handoff (sunY = -0.05, where
+            // Moon: dim cool light, ramping up from zero at the sun鈫抦oon handoff (sunY = -0.05, where
             // the sun fade also reaches zero) so the switch is invisible. Scaled by the lit fraction so
             // a new moon gives near-zero moonlight, and tinted by the same transmittance so a low moon
             // is warm amber, silver once high (or zero while it is below the horizon).
@@ -1604,7 +1665,7 @@ public final class RtComposite {
                 moonU0 = moon.getU0(); moonV0 = moon.getV0(); moonU1 = moon.getU1(); moonV1 = moon.getV1();
             }
         } catch (Exception ignored) {
-            // celestials atlas not yet loaded — keep full-range UVs (fallback texture is the block atlas)
+            // celestials atlas not yet loaded 鈥?keep full-range UVs (fallback texture is the block atlas)
         }
         celestialUvMoonPhase = moonPhase;
     }
@@ -1616,13 +1677,12 @@ public final class RtComposite {
     }
 
     /**
-     * RGB transmittance from the camera to space along {@code dir} — a verbatim port of
+     * RGB transmittance from the camera to space along {@code dir} 鈥?a verbatim port of
      * {@code world.rmiss}'s {@code transmittanceToSpace} (Rayleigh + Mie + ozone optical depth, 8-step
      * march from 2 km altitude; constants must stay in lock-step with the shader). This is what colours
      * the NEE sun/moonlight: because the sky shader tints its visible discs with the identical function,
      * the light on terrain and the sky's sunset can never disagree. A direction below the geometric
-     * horizon accumulates enormous optical depth, so the result rolls to zero smoothly on its own —
-     * no explicit planet-shadow test needed.
+     * horizon accumulates enormous optical depth, so the result rolls to zero smoothly on its own 鈥?     * no explicit planet-shadow test needed.
      */
     private static void atmosphereTransmittance(float dx, float dy, float dz, float[] out) {
         final double planetR = 6371000.0, atmosR = 6471000.0;
@@ -1815,6 +1875,9 @@ public final class RtComposite {
         if (view instanceof VulkanGpuTextureView vulkanView) {
             return vulkanView.vkImageView();
         }
+        if (dev.comfyfluffy.caustica.rt.host.RtHosts.external()) {
+            return dev.comfyfluffy.caustica.rt.host.RtHosts.imageView(view); // 0 until it can be shared; callers wait for it
+        }
         throw new IllegalStateException("cannot resolve VkImageView for " + view);
     }
 
@@ -1843,7 +1906,7 @@ public final class RtComposite {
     /**
      * DLSS-FG: the PQ-encoded HDR backbuffer (view/image), valid only right after {@link #presentHdr} has run
      * this frame (it's the same image {@code presentHdr} just composited UI into and blitted to the
-     * swapchain) — used as the interpolation source for HDR frame generation instead of the SDR main target.
+     * swapchain) 鈥?used as the interpolation source for HDR frame generation instead of the SDR main target.
      * Already display-ready PQ, so it's fed to DLSSG directly with no extra encode step. 0 if HDR isn't
      * active this frame.
      */
@@ -2093,10 +2156,10 @@ public final class RtComposite {
      * DLSS Frame Generation quality: capture a copy of {@code main} (the main render target) into
      * {@link #fgHudlessImage} for {@link #fgInterpolate} to feed DLSSG as the "hudless" resource. Call from
      * {@code GameRendererMixin} right after {@code GuiRenderer.render()} but BEFORE
-     * {@link RtUiOverlay#compositeIfUsed()} — at that point, when the UI overlay redirect is active, {@code
+     * {@link RtUiOverlay#compositeIfUsed()} 鈥?at that point, when the UI overlay redirect is active, {@code
      * main} still has no combined UI baked in (world overlays, hand/screen effects and GUI went to the
      * overlay target instead). No-op (and {@link #fgInterpolate} passes 0/0/0 for hudless, same as always)
-     * unless both FG and the UI overlay redirect are active — capturing this without the redirect would just
+     * unless both FG and the UI overlay redirect are active 鈥?capturing this without the redirect would just
      * copy the ALREADY-composited backbuffer, which is useless as a distinct hudless input.
      */
     public void captureFgHudless(RenderTarget main) {
@@ -2127,7 +2190,7 @@ public final class RtComposite {
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // Make writes into `main` visible to the copy (the combined UI has not touched `main` yet this
-            // frame — it went to the UI overlay target instead).
+            // frame 鈥?it went to the UI overlay target instead).
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
             VK10.vkCmdCopyImage(cmd, srcImage, VK10.VK_IMAGE_LAYOUT_GENERAL,
                     fgHudlessImage.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, main.width, main.height));
@@ -2140,14 +2203,14 @@ public final class RtComposite {
     }
 
     /**
-     * HDR counterpart of {@link #captureFgHudless} — copies {@code src} (this frame's {@code hdrDisplayImage},
+     * HDR counterpart of {@link #captureFgHudless} 鈥?copies {@code src} (this frame's {@code hdrDisplayImage},
      * before the combined UI overlay is blended in) into {@link #fgHdrHudlessImage} for {@link
      * #fgInterpolate}'s HDR path to feed DLSSG as the "hudless" resource. A plain copy, not a format
      * conversion: both images are
      * already PQ-encoded (the display-ready EOTF-encoded [0,1] signal DLSS-FG's programming guide requires),
      * so no encode step is needed. Called from {@link #presentHdr} using its already-open {@code cmd}/
      * {@code stack}, right before that method's own combined-UI composite dispatch overwrites
-     * {@code hdrDisplayImage} in place — same "capture before the UI gets baked back in" timing as the SDR
+     * {@code hdrDisplayImage} in place 鈥?same "capture before the UI gets baked back in" timing as the SDR
      * version, just within a single method instead of split across a mixin hook.
      */
     private void captureFgHdrHudless(VkCommandBuffer cmd, MemoryStack stack, RtImage src) {
@@ -2183,25 +2246,25 @@ public final class RtComposite {
      * to blit into a generated swapchain image. On {@code index == 1} it ensures the feature (created in its
      * own synchronous submit), the per-index output images, and the jitter-free reprojection matrices.
      * Returns {@code null} (caller falls back to duplicating the real frame for this one frame, no session
-     * impact) when there's simply no captured RT frame to interpolate from right now — routine and expected
+     * impact) when there's simply no captured RT frame to interpolate from right now 鈥?routine and expected
      * on menu/loading/transition frames, since {@link RtFramePresenter#isActive} only gates on being in a
      * world, not on RT having actually produced a frame this tick. Throws instead for failures that should
      * never happen once RT is actively producing frames (DLSSG feature creation failing, an out-of-range
-     * index, the evaluate itself failing) — the caller treats those as fatal and disables FG for the
+     * index, the evaluate itself failing) 鈥?the caller treats those as fatal and disables FG for the
      * session, same as any other FG present-record failure, rather than silently degrading to duplicated
      * (non-interpolated) frames forever with no visible sign anything is wrong. Rotation-only matrices;
      * camera translation is carried by the mvecs (cameraMotionIncluded).
      *
      * <p>{@code hdrBackbuffer} selects the HDR path. Per the DLSS-FG programming guide's HDR section, scRGB is
-     * explicitly unsupported as a DLSS-FG input ("not suitable as inputs to DLSS-FG" — it wants a
-     * display-ready, EOTF-encoded [0,1] signal, recommending HDR10/ST.2084) — since the renderer's whole HDR
+     * explicitly unsupported as a DLSS-FG input ("not suitable as inputs to DLSS-FG" 鈥?it wants a
+     * display-ready, EOTF-encoded [0,1] signal, recommending HDR10/ST.2084) 鈥?since the renderer's whole HDR
      * pipeline is natively PQ-encoded, every image fed to {@code RtDlssFg.evaluate} in HDR mode is already in
      * that format with no extra conversion needed: the backbuffer is the raw {@code backbufferView}/
      * {@code backbufferImage} the caller passed in ({@link #hdrBackbufferView()}, already PQ + UI-composited
      * by {@link #presentHdr}); the hudless resource is {@link #fgHdrHudlessImage} (copied by {@link
      * #presentHdr} <em>before</em> its own UI composite ran, mirroring {@link #captureFgHudless}'s pre-UI
      * timing); and DLSSG's own (also PQ-encoded) output is returned as-is, since the swapchain itself is
-     * PQ-native and can blit it directly. The UI resource itself needs no HDR-specific handling — it's the
+     * PQ-native and can blit it directly. The UI resource itself needs no HDR-specific handling 鈥?it's the
      * same combined {@link RtUiOverlay} texture used by both present paths (only the *compositing* math that
      * consumes it differs, done separately by {@code presentHdr}/{@code RtUiOverlay}, not here).
      */
@@ -2232,7 +2295,7 @@ public final class RtComposite {
                     "fgInterpolate index " + index + " out of range for fgInterp[" + fgInterp.length + "]");
         }
         RtImage out = fgInterp[index - 1];
-        // Only feed hudless/ui when they exist AND match this frame's backbuffer size — a stale or mismatched
+        // Only feed hudless/ui when they exist AND match this frame's backbuffer size 鈥?a stale or mismatched
         // size (e.g. mid-resize) is worse than skipping, so fall back to 0/0/0 (DLSSG just does without).
         RtImage hudlessSrc = hdrBackbuffer ? fgHdrHudlessImage : fgHudlessImage;
         boolean hudlessReady = hdrBackbuffer && hudlessSrc != null && hudlessSrc.width == swapW && hudlessSrc.height == swapH;
@@ -2265,6 +2328,31 @@ public final class RtComposite {
         }
         enc.execute(cmd);
         return out;
+    }
+
+    /**
+     * Inputs for frame generation outside of the game's Vulkan swapchain (external Vulkan presenting). Same
+     * constants as the tested Streamline path in render space: images bottom row first, motion in pixels,
+     * {@code clipToPrev} with the camera translation re-inserted. Fills {depth view, depth image, motion view,
+     * motion image, render width, render height, reset}; false when this frame has no traced picture.
+     */
+    public boolean externalFgInputs(long[] out, Matrix4f clipToPrev, Matrix4f prevToClip) {
+        if (failed || gDepth == null || gMotion == null || !fgInputsReadyThisFrame
+                || gDepth.width != renderW || gDepth.height != renderH || gMotion.width != renderW || gMotion.height != renderH) {
+            return false;
+        }
+        Matrix4f inverse = new Matrix4f(mvCurProjView).invert();
+        clipToPrev.set(mvPrevProjView).translate(mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ).mul(inverse);
+        prevToClip.set(clipToPrev).invert();
+        out[0] = gDepth.view;
+        out[1] = gDepth.image;
+        out[2] = gMotion.view;
+        out[3] = gMotion.image;
+        out[4] = renderW;
+        out[5] = renderH;
+        out[6] = fgReset ? 1 : 0;
+        fgReset = false;
+        return true;
     }
 
     private boolean ensureFgFeature(RtContext ctx, int w, int h, int rw, int rh, int fmt) {

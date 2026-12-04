@@ -58,10 +58,13 @@ public final class RtRasterFallback {
     public static void draw(RenderTarget main) {
         boolean run = captured && camera != null && VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame();
         captured = false;
+        // On external Vulkan this runs after the frame was handed over, when OpenGL can read the shared depth.
+        if (run) dev.comfyfluffy.caustica.rt.host.RtHosts.askForDepth();
         if (run && !depthFailed) {
             try {
                 LitematicaMaterials.prepare(VIEW, RtComposite.INSTANCE.capturedWorldProjection(), main.width, main.height);
-                LitematicaMaterials.fillDepth(RtUiOverlay.beginCompositeLayer(main));
+                boolean filled = LitematicaMaterials.fillDepth(RtUiOverlay.beginCompositeLayer(main));
+                dev.comfyfluffy.caustica.rt.host.RtHosts.depthFilled(filled);
             } catch (Throwable t) {
                 depthFailed = true;
                 CausticaMod.LOGGER.error("RT raster fallback: depth fill unavailable; overlays draw unoccluded", t);

@@ -193,6 +193,9 @@ public static const uint SSS_QUERY_MARK = 0x55C0FFEEu;
 // Flat block glass (including block-item geometry) supplies RR guides from the optical continuation.
 // The legacy name describes the slab model, not whether its entity has a motion vector.
 public static const uint PAYLOAD_STATIC_GLASS = 0x40000000u;
+// Trace-input alias of the same bit: the radiance ray travels inside water. Closest hit reads it on entry,
+// before it replaces flags; a submerged floor must not take rain wetness through the water above it.
+public static const uint PAYLOAD_SUBMERGED_TRACE = 0x40000000u;
 // torchControl.w packs, low to high: sun glow (below 4), night brightness * 4 in hundredths (below 4000), switches * 4000.
 public static const uint LOOK_SWITCH_NO_NEBULA = 1u;
 public static const uint LOOK_SWITCH_NO_CLOUD_SHADOW = 2u;

@@ -15,8 +15,10 @@ import portal_material;
 
 // Private to this closest-hit invocation; query and ordinary shading never share storage.
 static bool reliefQuery;
+static bool submergedRay; // the incoming radiance ray travels inside water (no rain wetness on what it hits)
 static bool diffuseRay; // diffuse continuation: normal-map detail at its hit averages out of the image
 static float3 reliefDirection;
+static float3 reliefDirection2; // optional second query direction (a RIS block light); zero = none
 static float reliefInputDepth;
 
 [[vk::binding(2, 0)]] Sampler2D blockAlbedoAtlas;
@@ -154,7 +156,11 @@ struct Surface {
     // Analytic lights use individual directions; continuation queries use their sampled direction.
     float2 heldVisibility;
     float reliefVisibility;
+    float reliefVisibility2;
     float reliefDepth;
+    float emitterVisibility; // relief visibility toward the nearest guided emitter (camera surface only)
+    // How much of the relief lets the mirror direction out (1 = nothing in the way); used by the rain film.
+    float specularVisibility;
 };
 
 // Canonical material pages use a compact page index shared by their three dedicated arrays.
@@ -201,7 +207,10 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     surface.porosity = 0.0;
     surface.heldVisibility = float2(1,1);
     surface.reliefVisibility = 1.0;
+    surface.reliefVisibility2 = 1.0;
     surface.reliefDepth = -1.0;
+    surface.emitterVisibility = 1.0;
+    surface.specularVisibility = 1.0;
 
     float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
             float2(0.0, 0.0), float2(1.0, 1.0));
@@ -213,7 +222,11 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     bool useHeightNormal=false;
     float3 heightNormal=geometricNormal;
     // A constant/missing alpha was compiled to height=1 on the CPU. OFF never samples a height.
+    // Relief-query diagnostics (view 31): which gate kept the query out, as a negative depth code.
+    if(reliefQuery) surface.reliefDepth=-(16.0+(allowParallax?0.0:1.0)+((header.features & MATERIAL_FEATURE_NORMAL)!=0u?0.0:2.0)
+            +(lod<2.0?0.0:4.0)+(diffuseRay?8.0:0.0));
     if (allowParallax && (header.features & MATERIAL_FEATURE_NORMAL) != 0u && lod < 2.0 && !diffuseRay) {
+        if(reliefQuery) surface.reliefDepth=-2.0;
         ConstPtr<WorldPush> parallaxPush=ConstPtr<WorldPush>(pc.worldPushAddr);
         uint mode=(parallaxPush[0].flags >> PARALLAX_FLAG_SHIFT)&PARALLAX_FLAG_MASK;
         float4 options=parallaxPush[0].materialParams;
@@ -225,6 +238,7 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
             float3 dpdv=((p2-p0)*g1.x-(p1-p0)*g2.x)/det/header.albedoUv.w;
             float a=dot(dpdu,dpdu), b=dot(dpdu,dpdv), c=dot(dpdv,dpdv);
             float metric=a*c-b*b;
+            if(reliefQuery) surface.reliefDepth=-3.0;
             if(metric>1e-12) {
                 // A tile on a held block is uniformly scaled with the item model. Keeping a fixed
                 // world-space depth magnifies its relative relief by 1/modelScale. The fourth root
@@ -263,6 +277,10 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
                         hit.depth=reliefInputDepth;
                         hit.uv=localUv-rayUv*hit.depth;
                         hit.gradient=float2(0);
+                    } else if(primarySurface) {
+                        // The camera surface as ITRP does it (PARALLAX_QUALITY 40, PARALLAX_MAX_REFINEMENTS 12),
+                        // refined on the precise height: no saw teeth along relief edges.
+                        hit=traceSmoothHeight(header,localUv,rayUv,tileSize,max(steps,uint(40.0*(1.0-0.5*saturate(lod)))),12u,true);
                     } else hit=traceSmoothHeight(header,localUv,rayUv,tileSize,steps,sharpRelief ? 3u : 1u);
                     reliefHit=hit;
                     localUv=frac(hit.uv);
@@ -285,15 +303,30 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
                 // Evaluate the actual outgoing direction, including ANY emissive material or
                 // indirect/sky source. There is no light-name list and no nearest-emitter cone.
                 if(reliefQuery && surface.displaced) {
-                    float lz=dot(reliefDirection,geometricNormal);
+                    // A direction longer than 1 asks for an exaggerated block-light shadow: the raygen passes
+                    // |dir| = stretch for rays aimed at an emitter. A torch stands close and high, so its true relief
+                    // shadows are only a thin rim; the stretch lengthens them (as if the light were lower) and the
+                    // higher power darkens partial occlusion, so they read clearly. Sky/bounce directions keep 1.
+                    float s1=max(1.0,length(reliefDirection));
+                    float3 d1=reliefDirection/max(length(reliefDirection),1e-6);
+                    float lz=dot(d1,geometricNormal);
                     float visible=0.0;
                     if(lz>0.001) {
-                        float2 luv=float2(dot(reliefDirection,dualU),dot(reliefDirection,dualV))
-                                *(depthWorld*fade/max(lz,0.01));
+                        float2 luv=float2(dot(d1,dualU),dot(d1,dualV))*(s1*depthWorld*fade/max(lz,0.01));
                         visible=reliefHeightVisibility(header,reliefHit,tileSize,luv,quality>=6u?6u:4u,mode);
                     }
                     // Squared: a partly occluded relief texel read as almost lit, so torch/lamp relief shadows were faint.
-                    surface.reliefVisibility=lerp(1.0,visible*visible,saturate(options.w*parallaxPush[0].surfaceControl.w));
+                    float shadowStrength=saturate(options.w*parallaxPush[0].surfaceControl.w);
+                    surface.reliefVisibility=lerp(1.0,s1>1.0?visible*visible*visible:visible*visible,shadowStrength);
+                    // A block light behind the face (SSS back-light) is not a relief matter: leave it at 1.
+                    float s2=max(1.0,length(reliefDirection2));
+                    float3 d2=reliefDirection2/max(length(reliefDirection2),1e-6);
+                    float lz2=dot(d2,geometricNormal);
+                    if(lz2>0.001) {
+                        float2 luv2=float2(dot(d2,dualU),dot(d2,dualV))*(s2*depthWorld*fade/max(lz2,0.01));
+                        float visible2=reliefHeightVisibility(header,reliefHit,tileSize,luv2,quality>=6u?6u:4u,mode);
+                        surface.reliefVisibility2=lerp(1.0,s2>1.0?visible2*visible2*visible2:visible2*visible2,shadowStrength);
+                    }
                     return surface;
                 }
                 if(surface.displaced && !reliefQuery) {
@@ -305,6 +338,16 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
                             float2 lightUv=float2(dot(light,dualU),dot(light,dualV))*(depthWorld*fade/max(lightZ,0.1));
                             surface.localVisibility=lerp(1.0,reliefHeightVisibility(header,reliefHit,tileSize,lightUv,quality>=6u ? 6u : 4u,mode),options.w);
                         }
+                        // Mirror direction out of the relief: the reflection ray itself starts on the flat face, so
+                        // without this a wet groove mirrors the same sky as the brick beside it and reads as flat.
+                        if(primarySurface) {
+                            float vz=dot(vdir,geometricNormal);
+                            if(vz>0.01) {
+                                float3 mirror=2.0*vz*geometricNormal-vdir;
+                                float2 muv=float2(dot(mirror,dualU),dot(mirror,dualV))*(depthWorld*fade/max(vz,0.1));
+                                surface.specularVisibility=reliefHeightVisibility(header,reliefHit,tileSize,muv,6u,mode);
+                            }
+                        }
                         // Each analytic held light gets its own height-field visibility.
                         float3 hitPosition=WorldRayOrigin()+WorldRayDirection()*RayTCurrent();
                         for(uint hand=0;hand<2;hand++) {
@@ -315,6 +358,38 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
                                 if(lz>0.01) {
                                     float2 luv=float2(dot(ld,dualU),dot(ld,dualV))*(depthWorld*fade/max(lz,0.1));
                                     surface.heldVisibility[hand]=lerp(1.0,reliefHeightVisibility(header,reliefHit,tileSize,luv,4u,mode),options.w);
+                                }
+                            }
+                        }
+                        // Block-light relief shadow, measured here like the sun's: the separate visibility
+                        // re-invoke of this hit returned without running (its result was always "lit"), so torch
+                        // and lamp light never lost anything to the relief. Aim at the emitter the guided
+                        // continuation rays aim at; the raygen applies it to those rays only. Lengthened x3 and
+                        // cubed: a torch stands close and high, so its true relief shadows are only a thin rim.
+                        if(primarySurface && options.w>0 && parallaxPush[0].torchGuideAddr!=0) {
+                            float4 go=parallaxPush[0].torchGuideOrigin;
+                            int3 cell=int3(floor((hitPosition-go.xyz)/go.w));
+                            if(all(cell>=0) && all(cell<16)) {
+                                float4 hint=((ConstPtr<float4>)parallaxPush[0].torchGuideAddr)[uint((cell.z*16+cell.y)*16+cell.x)];
+                                float3 delta=go.xyz+hint.xyz-hitPosition;
+                                if(hint.w>0.0 && dot(delta,delta)>hint.w*hint.w) {
+                                    // Soft edge: aim at a different point of the emitter's disc each frame and pixel;
+                                    // the denoiser averages it into a penumbra (wide near the light, sharp far away).
+                                    // At least 0.2 block so a torch flame still gives a visible soft edge.
+                                    uint2 px=DispatchRaysIndex().xy;
+                                    uint hs=(px.x*1973u+px.y*9277u+pc.frameIndex*26699u)|1u;
+                                    hs^=hs>>15;hs*=0x2c1b3c6du;hs^=hs>>12;hs*=0x297a2d39u;hs^=hs>>15;
+                                    float ra=sqrt(float(hs&0xffffu)/65536.0)*max(hint.w,0.2);
+                                    float ph=float(hs>>16)*(6.2831853/65536.0);
+                                    float3 dn=normalize(delta);
+                                    float3 t1=normalize(abs(dn.y)<0.99?cross(dn,float3(0,1,0)):cross(dn,float3(1,0,0)));
+                                    delta+=(t1*cos(ph)+cross(dn,t1)*sin(ph))*ra;
+                                    float3 ld=normalize(delta);float lz=dot(ld,geometricNormal);
+                                    if(lz>0.01) {
+                                        float2 luv=float2(dot(ld,dualU),dot(ld,dualV))*(3.0*depthWorld*fade/max(lz,0.05));
+                                        float v=reliefHeightVisibility(header,reliefHit,tileSize,luv,6u,mode);
+                                        surface.emitterVisibility=lerp(1.0,v*v*v,saturate(options.w*parallaxPush[0].surfaceControl.w));
+                                    }
                                 }
                             }
                         }
@@ -330,7 +405,7 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     if ((header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION
             | MATERIAL_FEATURE_OVERRIDE_EMISSION)) != 0u) {
         float4 surface0 = samplePageSurface0(page, pageUv, materialLod);
-        // surface1 feeds both the LabPBR F0 (rgb) and the override emission mask (a) — fetch it once.
+        // surface1 feeds both the LabPBR F0 (rgb) and the override emission mask (a) 鈥?fetch it once.
         float4 surface1 = (header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_OVERRIDE_EMISSION)) != 0u
                 ? samplePageSurface1(page, pageUv, materialLod) : float4(0.0, 0.0, 0.0, 0.0);
         if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) {
@@ -383,6 +458,7 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     surface.localVisibility=lerp(1.0,surface.localVisibility,control_surfaceControl.w);
     surface.heldVisibility=lerp(float2(1,1),surface.heldVisibility,control_surfaceControl.w);
     surface.reliefVisibility=lerp(1.0,surface.reliefVisibility,control_surfaceControl.w);
+    surface.reliefVisibility2=lerp(1.0,surface.reliefVisibility2,control_surfaceControl.w);
     if((header.features & 131072u)!=0u) {
         float mask=(header.features & 262144u)!=0u?smoothstep(.025,.35,dot(albedo,float3(.2126,.7152,.0722))):1.0;
         if((header.features & 2097152u)!=0u)mask*=step(.5,atlasUv.x)*(1.0-step(.5,atlasUv.y)); // cube above y=16; base texOffs(0,16) never emits
@@ -453,7 +529,9 @@ float3 debugIdColor(uint a) {
 [shader("closesthit")]
 void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) {
     reliefQuery=(payload.flags & PAYLOAD_RELIEF_QUERY)!=0u;
+    submergedRay=(payload.flags & PAYLOAD_SUBMERGED_TRACE)!=0u && !reliefQuery;
     diffuseRay=(payload.flags & (PAYLOAD_CAMERA_MISS|PAYLOAD_SHOW_CELESTIAL))==0u;
+    reliefDirection2=payload.f0; // query input only
     reliefDirection=payload.normal; // query input only; ordinary shading overwrites its output
     reliefInputDepth=payload.hitT;
     float2 attribs = attr.barycentrics;
@@ -486,6 +564,18 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 pn = normalize(pr.normal.xyz);
         if (dot(pn, WorldRayDirection()) > 0.0) {
             pn = -pn;
+        }
+        // A block-break / item particle shows a few-texel corner of a sprite. Its edge texels sat on the rect border,
+        // so sampling (and coarser mips) read the next texel or the neighbouring atlas sprite: a light bar along one
+        // edge of every crumb. Keep the lookup half a texel inside the particle's own UV rect, and the mip inside it.
+        {
+            float2 texPx = texSizePx(entityAlbedoTex[NonUniformResourceIndex(pslot)]);
+            float2 uvMin = min(uvb[p0], min(uvb[p1], uvb[p2])), uvMax = max(uvb[p0], max(uvb[p1], uvb[p2]));
+            float rectTexels = max(1.0, min((uvMax.x - uvMin.x) * texPx.x, (uvMax.y - uvMin.y) * texPx.y));
+            particleLod = clamp(particleLod, 0.0, max(0.0, log2(rectTexels) - 1.0));
+            float2 halfTexel = 0.5 * exp2(floor(particleLod)) / max(texPx, float2(1.0, 1.0));
+            float2 inset = min(halfTexel, 0.5 * (uvMax - uvMin));
+            puv = clamp(puv, uvMin + inset, uvMax - inset);
         }
         payload.albedo = srgbToLinear(entityAlbedoTex[NonUniformResourceIndex(pslot)].SampleLevel(puv, particleLod).rgb) * pr.tint.rgb;
         if((pr.flags&32768u)!=0u)payload.albedo=float3(.55)*pr.tint.rgb; // neutral translucent rain, not blue/black ink
@@ -539,11 +629,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         }
         // Rigid-reuse instances (still / spinning entities re-referencing a cached BLAS) carry a real
         // rotation in the instance transform; per-frame-built entities are identity. The cached prim
-        // normal (and the TBN source positions below) are object-space — rotate them into world space.
+        // normal (and the TBN source positions below) are object-space 鈥?rotate them into world space.
         // Identity/translation instances make this a no-op.
         float3x3 entityO2w = (float3x3)ObjectToWorld3x4();
         // Orient the geometric normal toward the viewer first (so the _n TBN is built in the right
-        // hemisphere — same fix as terrain).
+        // hemisphere 鈥?same fix as terrain).
         float3 vdir = -WorldRayDirection();
         float3 n = normalize(mul(entityO2w, pr.normal.xyz));
         bool entering = dot(WorldRayDirection(), n) < 0.0;
@@ -552,7 +642,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         }
         float3 entityBoundaryNormal=n;
         // Interpolate the captured entity-texture UV (same scheme as terrain) and sample the bindless
-        // per-type texture; tint.rgb is the model colour multiplier (white for most, tinted for sheep/…).
+        // per-type texture; tint.rgb is the model colour multiplier (white for most, tinted for sheep/鈥?.
         ConstPtr<uint> eidxBuf = ConstPtr<uint>(g.idxAddr);
         ConstPtr<float2> euv = ConstPtr<float2>(g.uvAddr);
         uint e0 = eidxBuf[3u * pid + 0u];
@@ -602,7 +692,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 // The camera-miss bit mirrors what the terrain call uses to mean "primary visible surface",
                 // which is what a held item seen by the player is.
                 material == MATERIAL_OPAQUE, (payload.flags & PAYLOAD_CAMERA_MISS) != 0u, texSlot==0);
-        if(reliefQuery) { payload.albedo=float3(surface.reliefVisibility); return; }
+        if(reliefQuery) { payload.albedo=float3(surface.reliefVisibility,surface.reliefVisibility2,surface.reliefDepth); return; } // z: depth the query used (-1 = no relief evaluated)
         // Negative per-primitive emission = forced glow (conduit shell, glow item frame contents): kept even when a
         // resource pack's LabPBR map (or the albedo heuristic) would otherwise own and zero the emission.
         if(!vertexColor && !bakedFoil && pr.normal.w<0.0) surface.emission=max(surface.emission,-pr.normal.w);
@@ -697,7 +787,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             let w_surfaceControl=wPtr[0].surfaceControl;
             if(w_materialParams.w*w_surfaceControl.w>0.0) {
                 payload.flags |= PAYLOAD_HAS_RELIEF;
-                payload.rayCone=asuint(surface.reliefDepth);
+                payload.rayCone=packHalf2(float2(surface.reliefDepth,surface.emitterVisibility));
             }
         }
         if ((material == MATERIAL_WATER || material == MATERIAL_GLASS) && entering) {
@@ -757,8 +847,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float blockLod = rayConeTextureLod(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
 
     // Orient the GEOMETRIC normal toward the viewer FIRST (double-sided geometry), so the normal-map TBN
-    // is built in the correct hemisphere. Doing this before the map — rather than flipping the perturbed
-    // normal afterward — is what avoids the grazing-angle black spots: a post-flip could invert a tipped
+    // is built in the correct hemisphere. Doing this before the map 鈥?rather than flipping the perturbed
+    // normal afterward 鈥?is what avoids the grazing-angle black spots: a post-flip could invert a tipped
     // mapped normal through the surface and light the back face.
     float3 vdir = -WorldRayDirection(); // toward the viewer
     if (dot(n, vdir) < 0.0) {
@@ -766,7 +856,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     }
 
     // Stained glass / ice: a thin colored filter resolved in raygen
-    // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 − opacity),
+    // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 鈭?opacity),
     // so a more opaque texel tints transmitted light more strongly.
     if (materialHeader.model == MATERIAL_GLASS) {
         float4 gtex = blockAlbedoAtlas.SampleLevel(uv, blockLod);
@@ -805,7 +895,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             glassSlope+=(tangent*(gradient.x*wave.y)+bitangent*(wave.x*gradient.y))*0.04;
         }
         n = entering ? normalize(glassBoundaryNormal+glassSlope) : glassBoundaryNormal;
-        // Translucent blocks (glass, ice, …) are breakable too — apply the same overlay here, reusing
+        // Translucent blocks (glass, ice, 鈥? are breakable too 鈥?apply the same overlay here, reusing
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
         payload.albedo = applyBreaking(glassAlbedo,
                 rayCone, WorldRayOrigin(), WorldRayDirection(), RayTCurrent(), n);
@@ -823,7 +913,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
 
     // Water (tint.w == 1) carries the pure biome water tint (no grey water-texture multiply): raygen
     // shades the surface as a clear dielectric and only needs the tint to derive the per-channel
-    // Beer–Lambert absorption. Opaque terrain uses textured albedo.
+    // Beer鈥揕ambert absorption. Opaque terrain uses textured albedo.
     // Cutout prims (normal.w >= 1.5): any-hit accepts the texel by its mip-0 alpha, so read the colour there
     // too. Vanilla leaves use the "dark_cutout" mipmap strategy, whose lower mips pull the hole colour toward
     // black; sampling those behind a mip-0 alpha test turned distant leaves into black cubes.
@@ -841,7 +931,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float emission = nonSolid ? ew - 2.0 : ew; // heuristic emission source (block light level)
     // No parallax on cutout layers (grass, flowers, leaves, crops...): a single-sided alpha-tested card
     // has no volume to march into, and a pack height map made each blade show a second, displaced copy
-    // of itself — the "two layers of grass". Solid blocks keep their relief.
+    // of itself 鈥?the "two layers of grass". Solid blocks keep their relief.
     // Cutout faces of solid objects (pack 3D work blocks) are flagged TERRAIN_PRIM_RELIEF and keep it.
     Surface surface = evaluateMaterial(materialHeader, uv, blockLod, payload.albedo, n,
             tp0, tp1, tp2, uv0, uv1, uv2, vdir,
@@ -851,7 +941,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // flat opaque blocks next to the pack's vanilla foliage. Give tagged foliage a typical foliage SSS instead.
     if((pr.flags&TERRAIN_PRIM_FOLIAGE)!=0u && nonSolid && (materialHeader.features&MATERIAL_FEATURE_SPEC)==0u)
         surface.sss=max(surface.sss,.6);
-    if(reliefQuery) { payload.albedo=float3(surface.reliefVisibility); return; }
+    if(reliefQuery) { payload.albedo=float3(surface.reliefVisibility,surface.reliefVisibility2,surface.reliefDepth); return; } // z: depth the query used (-1 = no relief evaluated)
     n = surface.normal;
     if (surface.displaced) {
         // Parallax moved the material-local UV, so re-read the albedo atlas at the same displaced texel and
@@ -860,7 +950,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payload.albedo = srgbToLinear(blockAlbedoAtlas.SampleLevel(surface.albedoUv, blockLod).rgb) * tint;
     }
     payload.albedo *= surface.ao;
-    // Block-breaking overlay: opaque/cutout terrain (water skips — fluids aren't breakable). Evaluate
+    // Block-breaking overlay: opaque/cutout terrain (water skips 鈥?fluids aren't breakable). Evaluate
     // it after normal mapping so decal projection uses the same shading orientation as the old path.
     if (material != MATERIAL_WATER) {
         payload.albedo = applyBreaking(payload.albedo, rayCone, WorldRayOrigin(), WorldRayDirection(), RayTCurrent(), n);
@@ -883,7 +973,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float skyAccess=(pr.flags&1u)!=0u
             ? dot(bary,float3(pr.aux0&255u,(pr.aux0>>8u)&255u,(pr.aux0>>16u)&255u))*(15.0/255.0)
             : float(pr.aux0);
-    float wet=weather_environment.x==0.0 ? saturate(weather_environment.y)*smoothstep(10.0,15.0,skyAccess)
+    // A floor seen through water reads sky light 14 through it, which used to make it a rain-wet, rippled
+    // surface under the pool while the pool's own surface stayed calm.
+    float wet=weather_environment.x==0.0 && !submergedRay ?saturate(weather_environment.y)*smoothstep(10.0,15.0,skyAccess)
             *smoothstep(0.1,0.9,geometricUp.y) : 0.0;
     if(wet>0 && material==MATERIAL_OPAQUE) {
         float3 hit=WorldRayOrigin()+WorldRayDirection()*RayTCurrent();
@@ -892,10 +984,22 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float pool=puddleField(stable*.18);
         float puddle=smoothstep(.52-.28*wet,.72-.28*wet,pool)*weather_dimensionControl.z;
         // Fill relief recesses before raised faces; the displaced material UV/normal remains authoritative.
-        if(surface.reliefDepth>=0.0)puddle*=smoothstep(.005,.07,surface.reliefDepth);
+        // 1 where water collects (recesses, or surfaces without parallax), 0 on raised parallax relief.
+        // Water fills from the deepest relief up: a level that rises with wetness, not a fixed tiny depth
+        // (.005..07 counted nearly every texel of a typical height map as a recess, so whole faces became one
+        // flat mirror at the top plane).
+        bool reliefFace=surface.reliefDepth>=0.0;
+        float waterLevel=.42-.27*wet;
+        float recess=reliefFace ? smoothstep(waterLevel,waterLevel+.06,surface.reliefDepth) : 1.0;
+        // How deep the standing water is over this texel. A shallow sheet (a block-top basin a little below its
+        // rim, like the blast furnace top) still shows the texture's bumps through its surface; only deep water
+        // lies flat. Faces without parallax keep the old full levelling.
+        float waterSheet=reliefFace ? smoothstep(0.0,.15,surface.reliefDepth-waterLevel) : 1.0;
+        puddle*=recess;
         // ITRP modulates full wetness spatially, then mixes smoothness toward 1.
         // The old .35 floor left rough substrates rough even in full rain.
-        float film=wet*lerp(.8,1.0,puddle);
+        // Raised relief above the water stays damp, not mirror-smooth, so the standing water reads as sunk in.
+        float film=wet*lerp(.8,1.0,puddle)*(reliefFace ? lerp(.5,1.0,recess) : 1.0);
         if((weather_flags & 512u)!=0u) {
             // ITRP Ripple.glsl ApplyPorosity: absorption and wetness share the same adjusted wet value.
             film=saturate(film*(1.8-surface.porosity)-surface.porosity*.2);
@@ -903,20 +1007,26 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             payload.albedo*=1.0-film*sqrt(surface.porosity)*.4;
             // ITRP-style wetness: the normal map is blended to the flat face as wetness passes 0.5, so soaked
             // ground is a level mirror rather than bumpy glints.
-            n=normalize(lerp(n,geometricUp,saturate(film*2.0-1.0)));
+            // Only where water collects: with parallax the raised relief keeps its normal, so a soaked surface
+            // still shows its recesses instead of one flat mirror over the whole face.
+            n=normalize(lerp(n,geometricUp,saturate(film*2.0-1.0)*recess*waterSheet));
         }
         surface.roughness=max(.02,surface.roughness*(1.0-film));
         // Thin film follows relief; only pools gently level the material normal.
-        n=normalize(lerp(n,geometricUp,.35*film*puddle));
+        n=normalize(lerp(n,geometricUp,.35*film*puddle*waterSheet));
         // Dielectric water-film F0: explicit zero-F0 substrates still receive water reflection.
         // Authored conductors retain their material F0; do not turn every wet block into a metal.
         surface.f0=lerp(surface.f0,lerp(float3(.02),surface.f0,surface.metalness),film);
+        // A groove's walls hide part of what its film would mirror; standing water (puddle) lies above them.
+        surface.f0*=lerp(1.0,surface.specularVisibility,film*(1.0-puddle));
         if((weather_flags & 512u)==0u)payload.albedo*=1.0-film*.15;
         float2 ripple=rainRippleGradient(stable,weather_waterParams.w,weather_mediumParams.y*film*weather_dimensionControl.w,
                 weather_waterAnchor.z,weather_waterAnchor.w);
         float3 rippleWorld=float3(-ripple.x,0,-ripple.y);
         rippleWorld-=n*dot(n,rippleWorld);
         n=normalize(n+rippleWorld); // Never erase the reconstructed POM normal under the wet lobe.
+        // Wet-relief diagnostics: blue = standing water, green = film, red = relief above the water line.
+        if(pc.debugView==25u) payload.albedo=float3(reliefFace ? 1.0-recess : 0.0, film, puddle);
     }
     if(material==MATERIAL_WATER)surface.roughness=max(surface.roughness,wet*.12);
     payload.normal = n;
@@ -933,7 +1043,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         let w_surfaceControl=wPtr[0].surfaceControl;
         if(w_materialParams.w*w_surfaceControl.w>0.0) {
             payload.flags |= PAYLOAD_HAS_RELIEF;
-            payload.rayCone=asuint(surface.reliefDepth);
+            payload.rayCone=packHalf2(float2(surface.reliefDepth,surface.emitterVisibility));
         }
     }
     if(skyAccess>=14.99) payload.flags |= PAYLOAD_RAIN_EXPOSED; // hit-only rain exposure

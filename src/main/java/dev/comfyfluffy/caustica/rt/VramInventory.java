@@ -63,7 +63,7 @@ public final class VramInventory {
             meta.append("]}");
             Files.writeString(dir.resolve(prefix + "-meta.json"), meta);
             writeStats(context.vma(), dir.resolve(prefix + "-caustica-vma.json"));
-            writeStats(context.device().vma(), dir.resolve(prefix + "-minecraft-vma.json"));
+            if (context.device() != null) writeStats(context.device().vma(), dir.resolve(prefix + "-minecraft-vma.json"));
         } catch (Throwable t) {
             CausticaMod.LOGGER.warn("VRAM inventory snapshot failed", t);
         }

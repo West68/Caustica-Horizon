@@ -224,7 +224,7 @@ final class RtNameTagFeature implements RtOverlayFeature {
         if (view instanceof VulkanGpuTextureView vulkanView) {
             return vulkanView.vkImageView();
         }
-        return 0L;
+        return dev.comfyfluffy.caustica.rt.host.RtHosts.imageView(view);
     }
 
     /**

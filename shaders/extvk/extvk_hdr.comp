@@ -1,0 +1,42 @@
+#version 450
+// HDR10 output of the external renderer (ExtVkHdr). The game's finished picture (SDR, interface included) is
+// compared with the same picture taken right after the ray traced world was put in (before the hand, overlays and
+// interface): where nothing was drawn over the world, the ray tracer's PQ image is shown, with its highlights;
+// everywhere else the SDR pixel is shown at paper white. Images are stored bottom row first, all alike.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0, rgba8) uniform readonly image2D finalImage;
+layout(binding = 1, rgba8) uniform readonly image2D worldImage;
+layout(binding = 2, rgba16f) uniform readonly image2D hdrWorld;   // PQ (ST.2084), BT.2020
+layout(binding = 3, rgba16f) uniform writeonly image2D outImage;  // PQ (ST.2084), BT.2020
+layout(push_constant) uniform Push {
+    ivec2 size;
+    float paperWhiteNits;
+    int hasWorld;
+} pc;
+
+const mat3 BT709_TO_BT2020 = mat3(
+    0.6274040, 0.0690970, 0.0163916,
+    0.3292820, 0.9195400, 0.0880132,
+    0.0433136, 0.0113612, 0.8955950);
+
+vec3 pqEncode(vec3 nits) {
+    vec3 y = pow(max(nits, vec3(0.0)) / 10000.0, vec3(0.1593017578125));
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.size.x || p.y >= pc.size.y) {
+        return;
+    }
+    vec3 shown = imageLoad(finalImage, p).rgb;
+    if (pc.hasWorld != 0) {
+        vec3 world = imageLoad(worldImage, p).rgb;
+        if (all(lessThan(abs(shown - world), vec3(1.5 / 255.0)))) {
+            imageStore(outImage, p, vec4(imageLoad(hdrWorld, p).rgb, 1.0));
+            return;
+        }
+    }
+    vec3 linear = pow(shown, vec3(2.2)); // the picture is gamma 2.2 SDR
+    imageStore(outImage, p, vec4(pqEncode(BT709_TO_BT2020 * linear * pc.paperWhiteNits), 1.0));
+}

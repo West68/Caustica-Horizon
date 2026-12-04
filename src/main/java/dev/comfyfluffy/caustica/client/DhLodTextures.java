@@ -19,8 +19,9 @@ public final class DhLodTextures {
    if(atlas==null){var c=Class.forName("com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeBlockTextureAtlas");atlas=c.getField("INSTANCE").get(null);upload=c.getMethod("uploadPendingTiles");wrapper=c.getMethod("getTextureWrapper");view=wrapper.getReturnType().getMethod("getTextureView");}
    // The skipped DH draw normally does this upload. Run it before Caustica begins its RT commands.
    upload.invoke(atlas);Object w=wrapper.invoke(atlas);if(w==null)return;
-   Object result=view.invoke(w);if(!(result instanceof VulkanGpuTextureView v)||v.isClosed())return;
-   long handle=v.vkImageView();
+   Object result=view.invoke(w);if(!(result instanceof GpuTextureView any)||any.isClosed())return;
+   long handle=any instanceof VulkanGpuTextureView v?v.vkImageView():dev.comfyfluffy.caustica.rt.host.RtHosts.imageView(any);
+   if(handle==0L)return;
    if(lastView!=0 && lastView!=handle){RenderSystem.getDevice().createCommandEncoder().submit();ctx.waitIdle();}
    slot=RtEntityTextures.INSTANCE.externalSlot("dh.block-ratios",handle);lastView=handle;
   }catch(ReflectiveOperationException|LinkageError e){unavailable=true;CausticaMod.LOGGER.warn("DH optional block-ratio atlas unavailable; retaining flat LOD materials",e);}

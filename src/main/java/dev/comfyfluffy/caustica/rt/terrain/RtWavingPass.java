@@ -66,7 +66,7 @@ public final class RtWavingPass {
     public static int record(RtContext ctx, VkCommandBuffer cmd, RtTerrain terrain,
                              double camX, double camY, double camZ, float rain) {
         RtWaving.publish(camX, camY, camZ);
-        if (terrain == null || failed) return 0;
+        if (terrain == null || failed || dev.comfyfluffy.caustica.rt.host.RtHosts.off("waving")) return 0;
         terrain.syncWaveData(camX, camY, camZ);
         if (instance == null || instance.ctx != ctx) {
             try {

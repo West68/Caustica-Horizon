@@ -28,7 +28,9 @@ final class LitematicaMaterials {
     private static final BindGroupLayout EXTRA=layout();
     private static final Map<RenderPipeline,RenderPipeline> PIPELINES=new IdentityHashMap<>();
     private static final List<BorrowedView> images=new ArrayList<>();
-    private static BorrowedView depth;
+    /** The traced depth as the game's renderer sees it: borrowed on Minecraft's Vulkan, shared on external Vulkan. */
+    private static GpuTextureView depth;
+    private static BorrowedView borrowedDepth;
     private static long depthImage;
     private static RtBuffer index;
     private static GpuBuffer params,projection;
@@ -165,6 +167,11 @@ final class LitematicaMaterials {
         var gpu=RenderSystem.getDevice();
         if(params==null)params=gpu.createBuffer(()->"Schematic PBR parameters",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,80);
         if(projection==null)projection=gpu.createBuffer(()->"Schematic world projection",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,64);
+        if(ctx.host().external()) {
+            // OpenGL samples the external device's copy of the depth. The material pages stay on that device,
+            // so schematics use the plain overlay look with the same depth test.
+            depth=SharedDepthTexture.current();pbrReady=false;
+        } else {
         var worldDepth=RtComposite.INSTANCE.schematicDepth();
         if(worldDepth==null)return;
         if(depthImage!=worldDepth.image) {
@@ -173,11 +180,13 @@ final class LitematicaMaterials {
             // destroyed the texture underneath it, so the wrapper must be dropped rather than released
             // through the live device. Throwing here used to abort the whole fallback draw and latch
             // depthFailed for the rest of the session (overlays then drew unoccluded).
-            depth=null;
-            depth=BorrowedView.borrow(ctx.device(),worldDepth.image,GpuFormat.RGBA16_FLOAT,1);depthImage=worldDepth.image;
+            borrowedDepth=null;
+            borrowedDepth=BorrowedView.borrow(ctx.device(),worldDepth.image,GpuFormat.RGBA16_FLOAT,1);depthImage=worldDepth.image;
         }
+        depth=borrowedDepth;
         if(index==null)createIndex(ctx);
         pbrReady=index!=null && !images.isEmpty();
+        }
         VIEW.set(view);RtComposite.INSTANCE.schematicLight(LIGHT);VIEW.transformDirection(LIGHT).normalize();
         RtComposite.INSTANCE.schematicRadiance(RADIANCE);
         PARAM_DATA.clear();
@@ -257,7 +266,8 @@ final class LitematicaMaterials {
         return true;
     }
     static void releaseDepth() {
-        if(depth!=null)depth.release();depth=null;depthImage=0;
+        if(borrowedDepth!=null)borrowedDepth.release();borrowedDepth=null;depth=null;depthImage=0;
+        SharedDepthTexture.release();
     }
     static void releaseMaterials() {
         for(var view:images)view.release();images.clear();

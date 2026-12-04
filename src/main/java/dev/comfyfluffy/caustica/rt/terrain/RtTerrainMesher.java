@@ -118,6 +118,7 @@ final class RtTerrainMesher {
                 lights = collected.toFloatArray();
             }
         }
+        snapEmitterHints(mesh.torchCenters, lights);
         Geom cutout = mesh.cutoutOrEmpty();
         RtAccel.OpacityMicromapInput ommInput =
                 RtTerrainOmm.buildInput(cutout.triCount(), cutout.cornerUv.elements(),
@@ -137,6 +138,43 @@ final class RtTerrainMesher {
             RtLightCollector.collectBucket(out, geom.verts, geom.prim, geom.cornerUv,
                     geom.ommSprites.elements(), materials, minFillRatio);
         }
+    }
+
+    /** Moves each emitter guide hint onto the bounding sphere of the real emitter quads inside its block
+     *  (resource packs may move a flame or a lantern's glass); blocks whose emission was not collected keep
+     *  the model-derived guess. Each quad is assigned to the block it lies on via a point just behind its face. */
+    private static final java.util.concurrent.ConcurrentHashMap<net.minecraft.world.level.block.Block, Boolean> ORE_BLOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** Same ore list as the ore-emission sprites, by block id (cached: called for every block meshed). */
+    private static boolean glowingOre(net.minecraft.world.level.block.Block block) {
+        return ORE_BLOCKS.computeIfAbsent(block, b -> RtMaterials.oreSprite(
+                net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).getPath()));
+    }
+    private static void snapEmitterHints(FloatArrayList hints, float[] lights) {
+        if (hints.isEmpty() || lights.length == 0) return;
+        float[] c = hints.elements();
+        int stride = RtLightCollector.FLOATS_PER_LIGHT;
+        for (int i = 0; i + 3 < hints.size(); i += 4) {
+            float bx = (float) Math.floor(c[i]), by = (float) Math.floor(c[i + 1]), bz = (float) Math.floor(c[i + 2]);
+            double sx = 0, sy = 0, sz = 0; int n = 0;
+            for (int l = 0; l + stride <= lights.length; l += stride) {
+                if (inBlock(lights, l, bx, by, bz)) { sx += lights[l]; sy += lights[l + 1]; sz += lights[l + 2]; n++; }
+            }
+            if (n == 0) continue;
+            float cx = (float) (sx / n), cy = (float) (sy / n), cz = (float) (sz / n), r = .1f;
+            for (int l = 0; l + stride <= lights.length; l += stride) {
+                if (!inBlock(lights, l, bx, by, bz)) continue;
+                float dx = lights[l] - cx, dy = lights[l + 1] - cy, dz = lights[l + 2] - cz;
+                float hu = lights[l + 8] * lights[l + 8] + lights[l + 9] * lights[l + 9] + lights[l + 10] * lights[l + 10];
+                float hv = lights[l + 12] * lights[l + 12] + lights[l + 13] * lights[l + 13] + lights[l + 14] * lights[l + 14];
+                r = Math.max(r, (float) (Math.sqrt(dx * dx + dy * dy + dz * dz) + Math.sqrt(hu + hv)) + .02f);
+            }
+            c[i] = cx; c[i + 1] = cy; c[i + 2] = cz; c[i + 3] = Math.min(r, .87f);
+        }
+    }
+    private static boolean inBlock(float[] lights, int l, float bx, float by, float bz) {
+        return Math.floor(lights[l] - lights[l + 4] * .02f) == bx && Math.floor(lights[l + 1] - lights[l + 5] * .02f) == by
+                && Math.floor(lights[l + 2] - lights[l + 6] * .02f) == bz;
     }
 
     private static PackedSection packSection(SectionMesh mesh, float[] lights) {
@@ -217,7 +255,7 @@ final class RtTerrainMesher {
                     // (15) rides the emission channel (water emits 0).
                     FluidState fluid = state.getFluidState();
                     if (!fluid.isEmpty()) {
-                        fluidCapture.skyLight=rainCovered(wx,wy+1,wz)?0:region.getBrightness(net.minecraft.world.level.LightLayer.SKY,m.above());
+                        fluidCapture.skyLight=rainSkyAbove(region,wx,wy+1,wz,m.above());
                         fluidCapture.emission = state.getLightEmission() / 15f;
                         // Water is the dielectric fluid; lava stays an opaque emitter. Tagged per-prim
                         // so the path tracer can branch (see emitQuad).
@@ -233,15 +271,47 @@ final class RtTerrainMesher {
                     }
                     // Sampling hints only: actual radiance still comes from the traced material.
                     // Unlit redstone torches must not attract the limited continuation budget.
-                    if (state.getLightEmission() > 0 && (state.is(net.minecraft.world.level.block.Blocks.TORCH)
+                    // Hints are (x, y, z, radius). Every light-emitting block model gets one; torches start at
+                    // their lit head, the rest at the block centre, and all are snapped to their real emitter
+                    // quads once the light list is collected (snapEmitterHints).
+                    boolean torchHead = state.getLightEmission() > 0 && (state.is(net.minecraft.world.level.block.Blocks.TORCH)
                             || state.is(net.minecraft.world.level.block.Blocks.WALL_TORCH)
                             || state.is(net.minecraft.world.level.block.Blocks.SOUL_TORCH)
                             || state.is(net.minecraft.world.level.block.Blocks.SOUL_WALL_TORCH)
                             || state.is(net.minecraft.world.level.block.Blocks.REDSTONE_TORCH)
-                            || state.is(net.minecraft.world.level.block.Blocks.REDSTONE_WALL_TORCH))) {
+                            || state.is(net.minecraft.world.level.block.Blocks.REDSTONE_WALL_TORCH));
+                    if (state.getLightEmission() > 0 && !torchHead) {
                         mesh.torchCenters.add(lx + .5f);
-                        mesh.torchCenters.add(ly + .7f);
+                        mesh.torchCenters.add(ly + .5f);
                         mesh.torchCenters.add(lz + .5f);
+                        mesh.torchCenters.add(.5f);
+                    }
+                    // Glowing ores (ore emission) give no block light, so nothing aimed at them: diffuse rays found their
+                    // speckles only by chance and each find flashed. Hint the whole block (its bounding sphere).
+                    else if (state.getLightEmission() == 0 && CausticaConfig.Rt.Visuals.ORE_EMISSION.value()
+                            && glowingOre(state.getBlock())) {
+                        mesh.torchCenters.add(lx + .5f);
+                        mesh.torchCenters.add(ly + .5f);
+                        mesh.torchCenters.add(lz + .5f);
+                        mesh.torchCenters.add(dev.comfyfluffy.caustica.rt.TorchGuidanceGrid.ORE_RADIUS);
+                    }
+                    if (torchHead) {
+                        // Aim at the lit head itself (a 1/8-block cube), not the block centre: the guide cone is
+                        // sized to the head, so a centre 0.15 off sent most guided rays past the flame.
+                        // Standing head: pixels 8..10 of the 10-pixel stick. Wall head: the 22.5-degree tilted
+                        // stick leans 0.285 out from the wall at height 0.738 (vanilla wall-torch model).
+                        float hx = .5f, hy = .5625f, hz = .5f;
+                        if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)) {
+                            net.minecraft.core.Direction facing = state.getValue(
+                                    net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING);
+                            hx = .5f - .285f * facing.getStepX();
+                            hz = .5f - .285f * facing.getStepZ();
+                            hy = .738f;
+                        }
+                        mesh.torchCenters.add(lx + hx);
+                        mesh.torchCenters.add(ly + hy);
+                        mesh.torchCenters.add(lz + hz);
+                        mesh.torchCenters.add(dev.comfyfluffy.caustica.rt.TorchGuidanceGrid.RADIUS);
                     }
                     capture.state = state;
                     capture.pos = m;
@@ -771,25 +841,45 @@ final class RtTerrainMesher {
     }
 
     // Continuous skylight lattice; shared vertices sample the same cells across block/section edges.
+    // A cell that is itself a solid block (the wall next to a floor) says nothing about rain: it is left out
+    // instead of counting as a dry cell, so a floor stays wet right up to the wall, as it does in the rain.
     static int rainSkyAt(BlockAndTintGetter view,BlockPos pos,float localX,float localZ,BlockPos.MutableBlockPos cursor) {
         double x=pos.getX()+localX-.5,z=pos.getZ()+localZ-.5;
         int ix=(int)Math.floor(x),iz=(int)Math.floor(z),y=pos.getY()+1;
         float fx=(float)(x-ix),fz=(float)(z-iz);
-        float a=rainCovered(ix,y,iz)?0:view.getBrightness(net.minecraft.world.level.LightLayer.SKY,cursor.set(ix,y,iz));
-        float b=rainCovered(ix+1,y,iz)?0:view.getBrightness(net.minecraft.world.level.LightLayer.SKY,cursor.set(ix+1,y,iz));
-        float c=rainCovered(ix,y,iz+1)?0:view.getBrightness(net.minecraft.world.level.LightLayer.SKY,cursor.set(ix,y,iz+1));
-        float d=rainCovered(ix+1,y,iz+1)?0:view.getBrightness(net.minecraft.world.level.LightLayer.SKY,cursor.set(ix+1,y,iz+1));
-        return Math.round(((a+(b-a)*fx)*(1-fz)+(c+(d-c)*fx)*fz)*17f);
+        float sum=0,weight=0;
+        for(int k=0;k<4;k++) {
+            int cx=ix+(k&1),cz=iz+(k>>1);
+            float w=((k&1)==0?1-fx:fx)*((k>>1)==0?1-fz:fz);
+            if(w<=0)continue;
+            cursor.set(cx,y,cz);
+            if(view.getBlockState(cursor).isCollisionShapeFullBlock(view,cursor))continue; // a wall, not a roof
+            weight+=w;
+            if(rainFalls(cx,y,cz))sum+=w*view.getBrightness(net.minecraft.world.level.LightLayer.SKY,cursor.set(cx,y,cz));
+        }
+        return weight<=0?0:Math.round(sum/weight*17f);
     }
 
-    // Skylight passes through glass, leaves and other transparent roofs, so it cannot decide rain exposure.
-    // Vanilla stops rain at the MOTION_BLOCKING heightmap; use the same rule so covered floors stay dry.
-    static boolean rainCovered(int x,int y,int z) {
+    /** The fluid surface at {@code (x,y-1,z)}: open to the rain above it. */
+    static int rainSkyAbove(BlockAndTintGetter view,int x,int y,int z,BlockPos above) {
+        return rainFalls(x,y,z)?view.getBrightness(net.minecraft.world.level.LightLayer.SKY,above):0;
+    }
+
+    // Skylight passes through glass, leaves and other transparent roofs, so it cannot decide rain exposure
+    // on its own (shader packs that only use the sky lightmap get wet floors under glass roofs).
+    // Vanilla's own rule decides it: rain stops at the MOTION_BLOCKING heightmap (glass, leaves and slabs stop
+    // it; torches, flowers and other blocks without collision do not), and only falls where the biome rains
+    // at that height. Snowy biomes, high mountains and deserts get no water film or puddles.
+    static boolean rainFalls(int x,int y,int z) {
         try {
             ClientLevel level=Minecraft.getInstance().level;
-            return level!=null && level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,x,z)>y;
+            if(level==null)return true;
+            if(level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,x,z)>y)return false;
+            BlockPos at=new BlockPos(x,y,z);
+            return level.getNoiseBiome(x>>2,y>>2,z>>2).value().getPrecipitationAt(at,level.getSeaLevel())
+                    ==net.minecraft.world.level.biome.Biome.Precipitation.RAIN;
         } catch(RuntimeException e) {
-            return false;
+            return true;
         }
     }
 

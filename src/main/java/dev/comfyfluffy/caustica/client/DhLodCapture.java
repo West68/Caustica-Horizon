@@ -144,6 +144,11 @@ public final class DhLodCapture {
     /** DH block material class for RT shading: 0 plain, 1 light source (lamps, lava), 2 metal. */
     private static final byte[] MATERIAL_CLASS = new byte[256];
     public static int materialClass(int material) { return MATERIAL_CLASS[material & 255]; }
+    // DH keeps no biome in its render quads, only DH's block material. Snow lies on the ground where it
+    // snows, sand and terracotta cover deserts and badlands, where it never rains: those far tops stay dry,
+    // like the near terrain, which asks the biome itself (RtTerrainMesher.rainFalls).
+    private static final boolean[] DRY_IN_RAIN = new boolean[256];
+    public static boolean dryInRain(int material) { return DRY_IN_RAIN[material & 255]; }
 
     private static boolean isWater(Refs r, byte material) {
         try {
@@ -308,6 +313,10 @@ public final class DhLodCapture {
             // Optional names: an older DH without one of them simply leaves that class empty.
             for(String name:new String[]{"ILLUMINATED","LAVA","METAL"}) {
                 try { MATERIAL_CLASS[Byte.toUnsignedInt(index.getByte(blockMaterial.getField(name).get(null)))]=(byte)(name.equals("METAL")?2:1); }
+                catch (NoSuchFieldException absent) {}
+            }
+            for(String name:new String[]{"SNOW","SAND","TERRACOTTA"}) {
+                try { DRY_IN_RAIN[Byte.toUnsignedInt(index.getByte(blockMaterial.getField(name).get(null)))]=true; }
                 catch (NoSuchFieldException absent) {}
             }
         }

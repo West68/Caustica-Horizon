@@ -194,6 +194,7 @@ public final class RtFrameStats {
 
         /** Time one named stage of the current frame; close the returned scope when the stage completes. */
         public Scope stage(String stageName) {
+            dev.comfyfluffy.caustica.rt.host.RtHosts.step(stageName); // only does something on the external device
             if (!enabled() || !active) {
                 return Scope.NOOP;
             }

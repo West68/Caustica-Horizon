@@ -49,7 +49,15 @@ public final class WorldRenderScaler {
 				VanillaRenderController.INSTANCE.markMissedBeforeHandSeam();
 				return;
 			}
-			boolean success = RtComposite.INSTANCE.composite(mainTarget.getColorTexture(), mainTarget.width, mainTarget.height);
+			boolean success;
+			try {
+				success = RtComposite.INSTANCE.composite(mainTarget.getColorTexture(), mainTarget.width, mainTarget.height);
+			} catch (Throwable t) {
+				if (!dev.comfyfluffy.caustica.rt.host.RtHosts.external()) throw t;
+				// OpenGL still works, so the game can go on without ray tracing.
+				dev.comfyfluffy.caustica.rt.host.RtHosts.fail("the renderer failed", t);
+				success = false;
+			}
 			VanillaRenderController.INSTANCE.markRtCompositeResult(success);
 		}
 	}

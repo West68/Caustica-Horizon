@@ -157,6 +157,7 @@ public abstract class GameRendererMixin {
 					target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/blaze3d/buffers/GpuBufferSlice;"),
 			index = 0)
 	private Matrix4f caustica$captureLevelProjection(Matrix4f projection) {
+		dev.comfyfluffy.caustica.client.ExtVkBridge.captureCamera(projection, this.gameRenderState().levelRenderState.cameraRenderState);
 		if (!VanillaRenderController.rtRuntimeWorkRequested()) {
 			return projection;
 		}
@@ -187,6 +188,7 @@ public abstract class GameRendererMixin {
 					ordinal = 1,
 					shift = At.Shift.AFTER))
 	private void caustica$endWorldScaleBeforeHand(DeltaTracker deltaTracker, CallbackInfo ci) {
+        dev.comfyfluffy.caustica.client.ExtVkBridge.drawWorld(this.mainRenderTarget);
         if(RtFirstPerson.enabled())return;
         caustica$completeWorld();
     }
@@ -195,13 +197,16 @@ public abstract class GameRendererMixin {
 		// Fold RT world overlays into the shared transparent UI image before hand/screen effects and the GUI
 		// add their own layers. RtUiOverlay then performs the single final blend to SDR/HDR.
 		try {
-			dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget); // includes the Litematica bridge
+			// On external Vulkan the traced depth reaches OpenGL only with the frame, so the fallback draws after it.
+			if (!dev.comfyfluffy.caustica.rt.host.RtHosts.external()) dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget); // includes the Litematica bridge
 			RtWorldOverlay.INSTANCE.compositeIntoUiOverlay(this.mainRenderTarget, RtComposite.INSTANCE.currentGraphicsUse());
 		} finally {
 			// The block-outline ray query consumes this frame's TLAS. Signal the shared RT frame token only
 			// after its transient command buffer has been placed later in the same graphics submission.
 			RtComposite.INSTANCE.finishGraphicsUse();
+			dev.comfyfluffy.caustica.rt.host.RtHosts.finishFrame(this.mainRenderTarget); // only does something on the external device
 		}
+		if (dev.comfyfluffy.caustica.rt.host.RtHosts.external()) dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget);
 	}
 
     // SDR HUD draws directly on its real destination. Composite world overlays first so they
@@ -336,6 +341,7 @@ public abstract class GameRendererMixin {
 					target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/blaze3d/buffers/GpuBufferSlice;"),
 			index = 0)
 	private Matrix4f caustica$captureLevelProjection(Matrix4f projection) {
+		dev.comfyfluffy.caustica.client.ExtVkBridge.captureCamera(projection, this.gameRenderState().levelRenderState.cameraRenderState);
 		if (!VanillaRenderController.rtRuntimeWorkRequested()) {
 			return projection;
 		}
@@ -363,17 +369,21 @@ public abstract class GameRendererMixin {
 	private void caustica$endWorldScaleBeforeHand(CameraRenderState cameraState,
 			net.minecraft.client.renderer.state.level.PlayerRenderState playerState,
 			net.minecraft.client.renderer.state.OptionsRenderState options, boolean flag, CallbackInfo ci) {
+        dev.comfyfluffy.caustica.client.ExtVkBridge.drawWorld(this.mainRenderTarget);
         if(RtFirstPerson.enabled())return;
         caustica$completeWorld();
     }
     private void caustica$completeWorld() {
 		WorldRenderScaler.INSTANCE.end(this.mainRenderTarget);
 		try {
-			dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget); // includes the Litematica bridge
+			// On external Vulkan the traced depth reaches OpenGL only with the frame, so the fallback draws after it.
+			if (!dev.comfyfluffy.caustica.rt.host.RtHosts.external()) dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget); // includes the Litematica bridge
 			RtWorldOverlay.INSTANCE.compositeIntoUiOverlay(this.mainRenderTarget, RtComposite.INSTANCE.currentGraphicsUse());
 		} finally {
 			RtComposite.INSTANCE.finishGraphicsUse();
+			dev.comfyfluffy.caustica.rt.host.RtHosts.finishFrame(this.mainRenderTarget); // only does something on the external device
 		}
+		if (dev.comfyfluffy.caustica.rt.host.RtHosts.external()) dev.comfyfluffy.caustica.client.RtRasterFallback.draw(this.mainRenderTarget);
 	}
 
     @Inject(method = "render()V",

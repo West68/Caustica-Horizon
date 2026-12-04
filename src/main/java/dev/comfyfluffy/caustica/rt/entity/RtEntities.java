@@ -75,7 +75,7 @@ import java.util.Queue;
 public final class RtEntities {
     public static final RtEntities INSTANCE = new RtEntities();
     public static boolean enabled() {
-        return CausticaConfig.Rt.Entities.ENABLED.value();
+        return CausticaConfig.Rt.Entities.ENABLED.value() && !dev.comfyfluffy.caustica.rt.host.RtHosts.off("entities");
     }
 
     /** Custom-index flag bit (bit 23 of the 24-bit instanceCustomIndex) marking an entity instance. */
@@ -1353,7 +1353,10 @@ public final class RtEntities {
         billboardParticlesCaptured=0;
         rainVeilSplit=false;
         int particleLimit = maxParticles();
+        dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.begin(mc.level != null ? mc.level.getRainLevel(partial) : 0f);
         if (build.full()) {
+            dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.particleLoopDone(0, particleLimit, true);
+            dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.weatherDropped();
             particlePrev.clear();
             particleCur.clear();
             return;
@@ -1365,12 +1368,44 @@ public final class RtEntities {
         Map<ParticleRenderType, ParticleGroup<?>> groups =
                 particlesEnabled() && particleLimit>0 ? ((ParticleEngineAccessor) mc.particleEngine).caustica$getParticleGroups() : java.util.Map.of();
         if (groups == null) groups = java.util.Map.of();
+        if (dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.skipParticles()) groups = java.util.Map.of(); // debug view 23
         capture.reset();
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
         particleDisp.clear();
         // extract() emits camera-relative positions; shift them into rebased space (identity instance).
         Vec3 camPos = cam.position();
         particleCapture.setOffset((float) (camPos.x - rbx), (float) (camPos.y - rby), (float) (camPos.z - rbz));
+        // LevelRenderer cancellation also skipped precipitation, which is not a ParticleEngine group.
+        // Captured before the particles: when many particles fill the entity buffer, the whole snowfall used to be
+        // left out for that frame and the snow blinked. Particles come after it and are cut off one by one instead.
+        // Reuse vanilla biome/roof/snow selection and animated column UVs in the existing particle mesh.
+        if(mc.level.getRainLevel(partial)>0 && !build.full()) {
+            var renderer=mc.levelRenderer.weatherEffectRenderer();
+            weatherCapture.reset();renderer.extractRenderState(mc.level,partial,camPos,weatherCapture);
+            int start=capture.verts.size()/3;
+            var invoker=(dev.comfyfluffy.caustica.mixin.WeatherEffectRendererInvoker)(Object)renderer;
+            capture.currentAlphaBucket=RtAccel.ENTITY_BUCKET_ANY_HIT;capture.clearUvRemap();capture.currentOrder=0;
+            capture.currentTexSlot=RtEntityTextures.INSTANCE.slotForAtlas(net.minecraft.resources.Identifier.withDefaultNamespace("textures/environment/rain.png"));
+            // Rain sheets are captured separately as the rain-veil instance (captureRainVeil).
+            rainVeilSplit=true;
+            if(!rainVeilSplit) {
+                particleCapture.rainStyle(true);
+                particleCapture.weatherStyle(true,camPos.x,camPos.y,camPos.z,net.minecraft.util.Util.getMillis()/1000.0);
+                invoker.caustica$renderInstances(particleCapture,weatherCapture.rainColumns,camPos,1f,weatherCapture.radius,weatherCapture.intensity);
+                particleCapture.flush();particleCapture.rainStyle(false);
+                particleCapture.weatherStyle(false,0,0,0,0);
+            }
+            capture.currentTexSlot=RtEntityTextures.INSTANCE.slotForAtlas(net.minecraft.resources.Identifier.withDefaultNamespace("textures/environment/snow.png"));
+            dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.weatherColumns(weatherCapture.snowColumns.size(),weatherCapture.rainColumns.size());
+            if(!dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.skipWeatherSnow()) { // debug view 22
+                particleCapture.snowStyle(true);
+                invoker.caustica$renderInstances(particleCapture,weatherCapture.snowColumns,camPos,.8f,weatherCapture.radius,weatherCapture.intensity);
+                particleCapture.flush();
+                particleCapture.snowStyle(false);
+            }
+            for(int i=start;i<capture.verts.size()/3;i++) {particleDisp.add(0);particleDisp.add(0);particleDisp.add(0);particleDisp.add(0);}
+            RtFrameStats.FRAME.count("weatherColumnsCaptured",weatherCapture.rainColumns.size()+weatherCapture.snowColumns.size());
+        }
         // Reject particles whose world-space bounds are wholly outside before paying extract/build-layer
         // cost. The center test after extraction retains the existing exact inclusion behavior for bounds
         // which intersect the frustum.
@@ -1432,11 +1467,13 @@ public final class RtEntities {
                         capture.uvList.size(ub);
                         capture.prim.size(prb);
                         capture.alphaBuckets.size(abb);
+                        dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.particleCulled();
                         continue;
                     }
                     appendParticleMv(p, particleCenterScratch, vertBefore, vertAfter, rbx, rby, rbz, cur);
                     build.logicalCount++;
                     particlesCaptured++;
+                    if (p.getClass().getSimpleName().contains("Snow")) dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.snowParticle();
                 }
               }
             }
@@ -1445,34 +1482,10 @@ public final class RtEntities {
             particleDisp.clear();
             throw new RuntimeException("RT particle capture failed", t); // propagate to composite() (see entity path)
         }
-        // LevelRenderer cancellation also skipped precipitation, which is not a ParticleEngine group.
-        // Reuse vanilla biome/roof/snow selection and animated column UVs in the existing particle mesh.
-        if(mc.level.getRainLevel(partial)>0 && !build.full()) {
-            var renderer=mc.levelRenderer.weatherEffectRenderer();
-            weatherCapture.reset();renderer.extractRenderState(mc.level,partial,camPos,weatherCapture);
-            int start=capture.verts.size()/3;
-            var invoker=(dev.comfyfluffy.caustica.mixin.WeatherEffectRendererInvoker)(Object)renderer;
-            capture.currentAlphaBucket=RtAccel.ENTITY_BUCKET_ANY_HIT;capture.clearUvRemap();capture.currentOrder=0;
-            capture.currentTexSlot=RtEntityTextures.INSTANCE.slotForAtlas(net.minecraft.resources.Identifier.withDefaultNamespace("textures/environment/rain.png"));
-            // Rain sheets are captured separately as the rain-veil instance (captureRainVeil).
-            rainVeilSplit=true;
-            if(!rainVeilSplit) {
-                particleCapture.rainStyle(true);
-                particleCapture.weatherStyle(true,camPos.x,camPos.y,camPos.z,net.minecraft.util.Util.getMillis()/1000.0);
-                invoker.caustica$renderInstances(particleCapture,weatherCapture.rainColumns,camPos,1f,weatherCapture.radius,weatherCapture.intensity);
-                particleCapture.flush();particleCapture.rainStyle(false);
-                particleCapture.weatherStyle(false,0,0,0,0);
-            }
-            capture.currentTexSlot=RtEntityTextures.INSTANCE.slotForAtlas(net.minecraft.resources.Identifier.withDefaultNamespace("textures/environment/snow.png"));
-            particleCapture.snowStyle(true);
-            invoker.caustica$renderInstances(particleCapture,weatherCapture.snowColumns,camPos,.8f,weatherCapture.radius,weatherCapture.intensity);
-            particleCapture.flush();
-            particleCapture.snowStyle(false);
-            for(int i=start;i<capture.verts.size()/3;i++) {particleDisp.add(0);particleDisp.add(0);particleDisp.add(0);particleDisp.add(0);}
-            RtFrameStats.FRAME.count("weatherColumnsCaptured",weatherCapture.rainColumns.size()+weatherCapture.snowColumns.size());
-        }
+        dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.particleLoopDone(particlesCaptured, particleLimit, build.full());
         particleCapture.rainStyle(false);
         particleCapture.selfLight(false,0,0f);
+        dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.end(camPos.x, camPos.y, camPos.z, viewRotation);
         billboardParticlesCaptured=particlesCaptured;
         RtFrameStats.FRAME.count("particlesCaptured", particlesCaptured);
         IdentityHashMap<Particle, ParticlePrev> oldPrev = particlePrev;

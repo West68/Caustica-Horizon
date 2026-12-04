@@ -1,16 +1,16 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
-import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
+import dev.comfyfluffy.caustica.rt.host.RtHost;
+import dev.comfyfluffy.caustica.rt.host.RtHosts;
 import dev.comfyfluffy.caustica.ngx.NgxLibrary;
 import dev.comfyfluffy.caustica.ngx.NgxRuntime;
 import org.joml.Matrix4fc;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkDevice;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -23,9 +23,14 @@ import java.lang.foreign.ValueLayout;
  */
 public final class RtDlssRr {
     public static final RtDlssRr INSTANCE = new RtDlssRr();
-    public static boolean srOnly() { return CausticaConfig.Rt.DlssRr.SR_ONLY.value(); }
+    // Plain DLSS upscaling exists only through Streamline, which the external device does not use.
+    public static boolean srOnly() { return CausticaConfig.Rt.DlssRr.SR_ONLY.value() && !RtHosts.external(); }
+    private static VkDevice vkDevice() {
+        RtHost host = RtHosts.current();
+        return host == null ? null : host.vkDevice();
+    }
     public static boolean enabled() {
-        return CausticaConfig.Rt.DlssRr.ENABLED.value();
+        return CausticaConfig.Rt.DlssRr.ENABLED.value() && !RtHosts.off("dlss");
     }
 
     // DLSS feature flags. IsHDR (bit 0): color is linear HDR (rgba16f) — RR requires it ("HDR Color
@@ -137,6 +142,11 @@ public final class RtDlssRr {
         }
     }
 
+    /** External device only: ray reconstruction has given up, so frames must not be jittered for it. */
+    public boolean unavailable() {
+        return failed && RtHosts.external();
+    }
+
     public boolean isReady() {
         if(dev.comfyfluffy.caustica.streamline.StreamlineRuntime.initialized())return RtStreamlineRr.INSTANCE.isReady();
         return initialized && !failed && !isNull(feature);
@@ -191,6 +201,7 @@ public final class RtDlssRr {
             return true;
         } catch (Throwable t) {
             failed = true;
+            RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.DLSS, "evaluating DLSS ray reconstruction failed", t);
             CausticaMod.LOGGER.error("DLSS-RR evaluate failed; RT composite continues without it", t);
             return false;
         }
@@ -210,10 +221,18 @@ public final class RtDlssRr {
         if (!enabled() || failed) {
             return null;
         }
-        if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
+        VkDevice device = vkDevice();
+        if (device == null) {
             return null;
         }
-        ensureInitialized(device);
+        try {
+            ensureInitialized(device);
+        } catch (Throwable t) {
+            if (!RtHosts.external()) throw t;
+            failed = true; // trace at full resolution without it; noisy, but it works
+            RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.DLSS, "DLSS ray reconstruction is unavailable; the picture will be noisy", t);
+            return null;
+        }
         if (!lib.hasQueryOptimalDlssd()) {
             throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
         }
@@ -247,7 +266,8 @@ public final class RtDlssRr {
         if (!enabled() || failed) {
             return false;
         }
-        if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
+        VkDevice device = vkDevice();
+        if (device == null) {
             return false;
         }
         try {
@@ -278,12 +298,13 @@ public final class RtDlssRr {
             return true;
         } catch (Throwable t) {
             failed = true;
+            RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.DLSS, "setting up DLSS ray reconstruction failed", t);
             CausticaMod.LOGGER.error("DLSS-RR setup failed; RT composite continues without it", t);
             return false;
         }
     }
 
-    private void ensureInitialized(VulkanDevice device) {
+    private void ensureInitialized(VkDevice device) {
         if (initialized) {
             return;
         }
@@ -310,7 +331,8 @@ public final class RtDlssRr {
      */
     public void destroy() {
         if(dev.comfyfluffy.caustica.streamline.StreamlineRuntime.initialized()){RtStreamlineRr.INSTANCE.destroy();RtStreamlineSr.INSTANCE.destroy();return;}
-        if (((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
+        VkDevice device = vkDevice();
+        if (device != null) {
             releaseFeature(device);
         }
         initialized = false;
@@ -320,13 +342,13 @@ public final class RtDlssRr {
         lib = null;
     }
 
-    private void releaseFeature(VulkanDevice device) {
+    private void releaseFeature(VkDevice device) {
         if (!isNull(feature)) {
             RtContext ctx = RtContext.currentOrNull();
-            if (ctx != null && ctx.device() == device) {
+            if (ctx != null && ctx.vk() == device) {
                 ctx.waitIdle();
             } else {
-                VK10.vkDeviceWaitIdle(device.vkDevice());
+                VK10.vkDeviceWaitIdle(device);
             }
             lib.release(feature);
             feature = MemorySegment.NULL;

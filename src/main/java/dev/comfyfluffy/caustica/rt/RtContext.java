@@ -1,10 +1,10 @@
 package dev.comfyfluffy.caustica.rt;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
 import com.mojang.blaze3d.vulkan.VulkanQueue;
 import dev.comfyfluffy.caustica.CausticaMod;
-import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
+import dev.comfyfluffy.caustica.rt.host.RtHost;
+import dev.comfyfluffy.caustica.rt.host.RtHosts;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.vma.Vma;
@@ -53,13 +53,17 @@ public final class RtContext {
     private static RtContext instance;
     private static boolean unavailable;
 
+    private final RtHost host;
+    /** Minecraft's own device, or null on the external device. */
     private final VulkanDevice device;
     private final VkDevice vk;
     private final long vma;
-    private final VulkanQueue graphicsQueue;
-    private final VulkanQueue computeQueue;
+    private final RtHost.Queue graphicsQueue;
+    private final RtHost.Queue computeQueue;
+    /** The compute queue as Minecraft's checkpoint code wants it; null on the external device. */
+    private final VulkanQueue minecraftComputeQueue;
     /** Serializes device-wide host waits against submissions from the Caustica compute thread. */
-    private final Object deviceQueueHostLock = new Object();
+    private final Object deviceQueueHostLock;
     private final RtGpuExecutor gpuExecutor;
     private final int shaderGroupHandleSize;
     private final int shaderGroupBaseAlignment;
@@ -69,14 +73,23 @@ public final class RtContext {
     private final long updateAfterBindCombinedImageSamplerLimit;
     private long commandPool;
 
-    private RtContext(VulkanDevice device, long vma, int handleSize, int baseAlign, int handleAlign,
+    private RtContext(RtHost host, long vma, int handleSize, int baseAlign, int handleAlign,
                       int maxSbtStride, int scratchAlign, long updateAfterBindCombinedImageSamplerLimit) {
-        this.device = device;
-        this.vk = device.vkDevice();
+        this.host = host;
+        this.device = host.minecraftDevice();
+        this.vk = host.vkDevice();
         this.vma = vma;
-        this.graphicsQueue = device.graphicsQueue();
-        this.computeQueue = new VulkanQueue(device, RtDeviceBringup.computeQueueFamilyIndex(),
-                RtDeviceBringup.computeQueueIndex());
+        this.graphicsQueue = host.graphicsQueue();
+        if (host.external()) {
+            this.minecraftComputeQueue = null;
+            this.computeQueue = host.computeQueue();
+            this.deviceQueueHostLock = host.queueLock();
+        } else {
+            this.minecraftComputeQueue = new VulkanQueue(device, RtDeviceBringup.computeQueueFamilyIndex(),
+                    RtDeviceBringup.computeQueueIndex());
+            this.computeQueue = new RtHost.Queue(minecraftComputeQueue.vkQueue(), minecraftComputeQueue.queueFamilyIndex());
+            this.deviceQueueHostLock = new Object();
+        }
         this.shaderGroupHandleSize = handleSize;
         this.shaderGroupBaseAlignment = baseAlign;
         this.shaderGroupHandleAlignment = handleAlign;
@@ -91,13 +104,11 @@ public final class RtContext {
         if (instance != null) {
             return instance;
         }
-        if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
-            return null;
-        }
-        return get(device);
+        RtHost host = RtHosts.current();
+        return host == null ? null : get(host);
     }
 
-    public static synchronized RtContext get(VulkanDevice device) {
+    private static synchronized RtContext get(RtHost host) {
         if (instance != null || unavailable) {
             return instance;
         }
@@ -106,7 +117,7 @@ public final class RtContext {
             CausticaMod.LOGGER.warn("Caustica RT disabled: no dedicated compute queue was reserved at device creation");
             return null;
         }
-        instance = create(device);
+        instance = create(host);
         return instance;
     }
 
@@ -114,8 +125,8 @@ public final class RtContext {
         return instance;
     }
 
-    private static RtContext create(VulkanDevice device) {
-        VkDevice vk = device.vkDevice();
+    private static RtContext create(RtHost host) {
+        VkDevice vk = host.vkDevice();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPhysicalDevice phys = vk.getPhysicalDevice();
 
@@ -168,10 +179,10 @@ public final class RtContext {
             // Only buffers actually used by both families need sharing/ownership handling.
             // Queue-local scratch and staging may remain EXCLUSIVE, regardless of host allocation thread.
             CausticaMod.LOGGER.info("RT queues: graphicsFamily={}, computeFamily={}, crossFamily={}",
-                    device.graphicsQueue().queueFamilyIndex(), RtDeviceBringup.computeQueueFamilyIndex(),
-                    device.graphicsQueue().queueFamilyIndex() != RtDeviceBringup.computeQueueFamilyIndex());
+                    host.graphicsQueue().queueFamilyIndex(), RtDeviceBringup.computeQueueFamilyIndex(),
+                    host.graphicsQueue().queueFamilyIndex() != RtDeviceBringup.computeQueueFamilyIndex());
 
-            return new RtContext(device, pVma.get(0), rtProps.shaderGroupHandleSize(), rtProps.shaderGroupBaseAlignment(),
+            return new RtContext(host, pVma.get(0), rtProps.shaderGroupHandleSize(), rtProps.shaderGroupBaseAlignment(),
                     rtProps.shaderGroupHandleAlignment(), rtProps.maxShaderGroupStride(),
                     asProps.minAccelerationStructureScratchOffsetAlignment(), combinedImageSamplerLimit);
         }
@@ -185,8 +196,21 @@ public final class RtContext {
         return result;
     }
 
+    /** Minecraft's own device, or null on the external device. */
     public VulkanDevice device() {
         return device;
+    }
+
+    public RtHost host() {
+        return host;
+    }
+
+    public int graphicsQueueFamily() {
+        return graphicsQueue.queueFamilyIndex();
+    }
+
+    VulkanQueue minecraftComputeQueue() {
+        return minecraftComputeQueue;
     }
 
     public VkDevice vk() {
@@ -201,7 +225,7 @@ public final class RtContext {
         return gpuExecutor;
     }
 
-    VulkanQueue computeQueue() {
+    RtHost.Queue computeQueue() {
         return computeQueue;
     }
 
@@ -584,7 +608,13 @@ public final class RtContext {
             RtDebugLabels.name(this, VK10.VK_OBJECT_TYPE_FENCE, fence, "submitSync fence");
 
             VkSubmitInfo si = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(cmd));
-            check(VK10.vkQueueSubmit(graphicsQueue.vkQueue(), si, fence), "vkQueueSubmit");
+            if (host.external()) {
+                synchronized (deviceQueueHostLock) {
+                    check(VK10.vkQueueSubmit(graphicsQueue.vkQueue(), si, fence), "vkQueueSubmit");
+                }
+            } else {
+                check(VK10.vkQueueSubmit(graphicsQueue.vkQueue(), si, fence), "vkQueueSubmit");
+            }
             check(VK10.vkWaitForFences(vk, pFence, true, Long.MAX_VALUE), "vkWaitForFences");
 
             VK10.vkDestroyFence(vk, fence, null);
@@ -630,7 +660,11 @@ public final class RtContext {
     public static void check(int rc, String what) {
         if (rc != VK10.VK_SUCCESS) {
             if (rc == VK10.VK_ERROR_DEVICE_LOST && instance != null) {
-                VulkanDiagnostics.reportDeviceLost(instance.device, what);
+                if (instance.device != null) {
+                    VulkanDiagnostics.reportDeviceLost(instance.device, what);
+                } else {
+                    VulkanDiagnostics.reportDeviceLost(instance.vk, what);
+                }
             }
             throw new IllegalStateException(what + " failed: " + rc);
         }

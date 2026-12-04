@@ -60,7 +60,8 @@ void shadeDh(inout Payload payload,EntityGeom g,Prim pr){
             float emission=max(emissive?(lightEmission>0.0?lightEmission:1.0):0.0,glow);
             // Overworld rain darkens and smooths far tops like near terrain, without its puddle field.
             bool top=n.y>.5;
-            if(!water && !glass && top && w.environment.x==0.0) {
+            // Snow, sand and terracotta tops (snowy biomes, deserts, badlands) get no rain film, like near terrain.
+            if(!water && !glass && top && w.environment.x==0.0 && (pr.flags&(1u<<21))==0u) {
                 float wet=saturate(w.environment.y)*smoothstep(.1,.9,n.y);
                 roughness=max(.02,roughness*(1.0-.8*wet));
                 payload.albedo*=1.0-wet*.25;

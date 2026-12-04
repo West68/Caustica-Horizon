@@ -1,0 +1,77 @@
+#version 460
+// Night-sky RR ghost fix. DLSS-RR sees a near-black, featureless sky (constant guides) and keeps old content in
+// its history there: sky colour smeared over silhouettes and silhouettes smeared over the sky when the camera
+// turns at night. The raw trace colour of the sky is a deterministic miss colour, so:
+//  - where the whole render-res 3x3 neighbourhood is sky and the raw colour there is smooth (nothing noisy to
+//    denoise, e.g. no ray-marched clouds), the raw colour replaces the RR result;
+//  - where the neighbourhood touches the sky (silhouette edges), the RR result is clamped to the colour range the
+//    current frame really has there, which removes history that no longer exists (the ghost) and nothing else.
+// Geometry away from the sky is untouched.
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0,rgba16f) uniform image2D rrImage;              // RR output (display or free-res size)
+layout(set=0,binding=1,rgba16f) uniform readonly image2D traceImage;  // raw render-res trace colour
+layout(set=0,binding=2,rgba16f) uniform readonly image2D guideImage;  // albedo guide; alpha<0 = sky
+// strength in [0,1]; < 0 = debug view 27: grey picture, red = ghost removed (brighter = stronger ghost),
+// blue = sky replaced by the raw colour.
+layout(push_constant) uniform Push { float strength; } pc;
+
+float lum(vec3 c){return dot(c,vec3(0.2126,0.7152,0.0722));}
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy),outSize=imageSize(rrImage);
+    if(any(greaterThanEqual(p,outSize)))return;
+    ivec2 rs=imageSize(guideImage);
+    vec2 src=(vec2(p)+0.5)*vec2(rs)/vec2(outSize)-0.5;
+    ivec2 c=ivec2(floor(src+0.5));
+    int skyCount=0;
+    vec3 lo=vec3(1e9),hi=vec3(-1e9);
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+        ivec2 q=clamp(c+ivec2(i,j),ivec2(0),rs-1);
+        if(imageLoad(guideImage,q).a<0.0)skyCount++;
+        vec3 t=max(imageLoad(traceImage,q).rgb,vec3(0.0));
+        lo=min(lo,t);hi=max(hi,t);
+    }
+    // Trails reach further than one render pixel into bright surfaces (lit furnaces against the night sky):
+    // a pixel within 3 render pixels of the sky also gets the clamp (still to its own 3x3 colour range).
+    bool nearSky=skyCount>0;
+    for(int j=-3;j<=3&&!nearSky;j++)for(int i=-3;i<=3;i++){
+        if(abs(i)<=1&&abs(j)<=1)continue;
+        if(imageLoad(guideImage,clamp(c+ivec2(i,j),ivec2(0),rs-1)).a<0.0){nearSky=true;break;}
+    }
+    bool debug=pc.strength<0.0;
+    float s=abs(pc.strength);
+    vec4 rr=imageLoad(rrImage,p);
+    float grey=lum(rr.rgb);
+    if(!nearSky||s<=0.0||any(isnan(lo))||any(isinf(hi))){
+        if(debug)imageStore(rrImage,p,vec4(vec3(grey),rr.a));
+        return;
+    }
+    vec3 col;
+    float replaced=0.0,ghost=0.0;
+    float loL=lum(lo),hiL=lum(hi);
+    if(skyCount==9&&hiL-loL<=0.25*hiL+1e-6){
+        ivec2 b=ivec2(floor(src));
+        vec2 f=src-vec2(b);
+        vec3 t00=imageLoad(traceImage,clamp(b,ivec2(0),rs-1)).rgb;
+        vec3 t10=imageLoad(traceImage,clamp(b+ivec2(1,0),ivec2(0),rs-1)).rgb;
+        vec3 t01=imageLoad(traceImage,clamp(b+ivec2(0,1),ivec2(0),rs-1)).rgb;
+        vec3 t11=imageLoad(traceImage,clamp(b+ivec2(1,1),ivec2(0),rs-1)).rgb;
+        vec3 raw=max(mix(mix(t00,t10,f.x),mix(t01,t11,f.x),f.y),vec3(0.0));
+        col=mix(rr.rgb,raw,s);
+        replaced=1.0;
+    } else {
+        // A little slack so RR's sub-pixel reconstruction of real edges survives.
+        vec3 pad=(hi-lo)*0.1+hi*0.02;
+        vec3 clamped=clamp(rr.rgb,lo-pad,hi+pad);
+        col=mix(rr.rgb,clamped,s);
+        ghost=clamp(lum(abs(rr.rgb-clamped))/max(lum(clamped),1e-4),0.0,1.0);
+    }
+    if(debug){
+        float g=lum(col);
+        float bright=max(max(g,grey),1e-4);
+        col=vec3(g);
+        if(replaced>0.0)col=vec3(g*0.3,g*0.3,bright*2.0+1e-3);
+        if(ghost>0.02)col=vec3(bright*(1.0+8.0*ghost),g*0.2,g*0.2);
+    }
+    imageStore(rrImage,p,vec4(col,rr.a));
+}

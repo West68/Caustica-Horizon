@@ -87,6 +87,8 @@ public final class CausticaClient implements ClientModInitializer {
 		// The GpuDevice exists well before the first tick, so a one-shot at tick start
 		// runs on the render thread with the device idle between frames.
 		ClientTickEvents.START_CLIENT_TICK.register(client -> {
+			// Does nothing unless the game renders with OpenGL and the feature is switched on.
+			ExtVkBridge.tick(client);
 			// Opt-in only (-Dcaustica.enhanced.punchyScenario=true); returns immediately otherwise.
 			if (devTools) PunchyScenario.tick(client);
 			// Opt-in only (-Dcaustica.enhanced.continuityScenario=true).
@@ -178,6 +180,7 @@ public final class CausticaClient implements ClientModInitializer {
 
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			shutdownRt();
+			ExtVkBridge.stop(); // the renderer lives on its device, so this comes last
 		});
 	}
 
@@ -256,6 +259,13 @@ public final class CausticaClient implements ClientModInitializer {
 			return;
 		}
 
+		if (dev.comfyfluffy.caustica.rt.host.RtHosts.failed()) {
+			// The GPU may still be using everything, and waiting for it could hang. The driver frees it on exit.
+			RtUiOverlay.destroy();
+			RtWorkerPool.INSTANCE.shutdown();
+			rtInitDone = false;
+			return;
+		}
 		RtContext ctx = RtContext.currentOrNull();
 		if (ctx != null) {
 			// Device idle cannot complete command buffers that the Minecraft encoder has not submitted.
@@ -275,7 +285,7 @@ public final class CausticaClient implements ClientModInitializer {
 		RtEntityTextures.INSTANCE.reset();
 		RtBlockMaterials.INSTANCE.destroy();
 		dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg.INSTANCE.destroy();
-		if (ctx != null) {
+		if (ctx != null && ctx.device() != null) {
 			dev.comfyfluffy.caustica.rt.RtFramePresenter.INSTANCE.destroy(ctx.device());
 			dev.comfyfluffy.caustica.rt.RtReflex.INSTANCE.destroy(ctx.device().vkDevice());
 		}

@@ -51,8 +51,11 @@ float smoothHeightFast(MaterialHeader h, float2 local, float2 tileSize) {
     return materialHeightBoxTex[NonUniformResourceIndex(h.texturePage)]
             .SampleLevel(h.materialUv.xy + (grid + 0.5) / tileSize * h.materialUv.zw, 0.0).r;
 }
+// exact: refine against the full-precision reconstruction (smoothHeight), as ITRP's POM reconstructs the height
+// from the texels in float for every refinement. The fast field is 8-bit and hardware-interpolated: good enough
+// to find the crossing, but its quantized slopes cut relief edges into saw teeth when the crossing is refined on it.
 HeightHit traceSmoothHeight(MaterialHeader h, float2 start, float2 rayUv, float2 tileSize,
-        uint steps, uint refinements) {
+        uint steps, uint refinements, bool exact = false) {
     HeightHit result; result.uv=start; result.depth=0; result.gradient=float2(0,0);
     float initialHeight=smoothHeightFast(h,start,tileSize);
     if (initialHeight >= 1.0-1e-6) return result;
@@ -64,9 +67,15 @@ HeightHit traceSmoothHeight(MaterialHeader h, float2 start, float2 rayUv, float2
         if (gap>=0.0) { hi=t; gapHi=gap; break; }
         lo=t; gapLo=gap;
     }
+    if (exact) {
+        // The bracket's ends on the same precise field, so the final secant step does not mix the two.
+        gapLo=smoothHeight(h,start-rayUv*lo,tileSize).height-(1.0-lo);
+        gapHi=smoothHeight(h,start-rayUv*hi,tileSize).height-(1.0-hi);
+    }
     for (uint r=0;r<refinements;r++) {
         float mid=(lo+hi)*0.5;
-        float gap=smoothHeightFast(h,start-rayUv*mid,tileSize)-(1.0-mid);
+        float2 at=start-rayUv*mid;
+        float gap=(exact ? smoothHeight(h,at,tileSize).height : smoothHeightFast(h,at,tileSize))-(1.0-mid);
         if (gap>=0.0) { hi=mid; gapHi=gap; } else { lo=mid; gapLo=gap; }
     }
     result.depth=lerp(lo,hi,saturate(-gapLo/max(gapHi-gapLo,1e-7)));

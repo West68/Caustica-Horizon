@@ -1,8 +1,7 @@
 package dev.comfyfluffy.caustica.rt;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanQueue;
+import dev.comfyfluffy.caustica.rt.host.RtHost;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
@@ -49,7 +48,8 @@ public final class RtGpuExecutor {
                     | org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR;
 
     private final RtContext ctx;
-    private final VulkanQueue computeQueue;
+    private final RtHost.Queue computeQueue;
+    /** Null on the external device. */
     private final com.mojang.blaze3d.vulkan.checkpoints.CheckpointExtension.CheckpointStorage checkpoints;
     private final long buildTimeline;
     private final long graphicsTimeline;
@@ -72,7 +72,8 @@ public final class RtGpuExecutor {
     RtGpuExecutor(RtContext ctx) {
         this.ctx = ctx;
         this.computeQueue = ctx.computeQueue();
-        this.checkpoints = ctx.device().checkpointExtension().createStorage(ctx.device(), computeQueue, 3);
+        this.checkpoints = ctx.device() == null ? null
+                : ctx.device().checkpointExtension().createStorage(ctx.device(), ctx.minecraftComputeQueue(), 3);
         this.buildTimeline = createTimeline("RT terrain build timeline");
         this.graphicsTimeline = createTimeline("RT graphics-use timeline");
         createCommandPool();
@@ -113,7 +114,7 @@ public final class RtGpuExecutor {
     }
 
     /** Attach published-build waits and reserve the completion token shared by this frame's RT resources. */
-    public GraphicsUse beginGraphicsUse(VulkanCommandEncoder encoder) {
+    public GraphicsUse beginGraphicsUse(RtHost.Commands encoder) {
         assertRenderThread();
         checkExecutorFailure();
         long waitValue = pendingPublishWaitValue.get();
@@ -128,7 +129,7 @@ public final class RtGpuExecutor {
     }
 
     /** Signal the frame token after its final terrain, TLAS, entity, and overlay consumer. */
-    public void endGraphicsUse(VulkanCommandEncoder encoder, GraphicsUse graphicsUse) {
+    public void endGraphicsUse(RtHost.Commands encoder, GraphicsUse graphicsUse) {
         assertRenderThread();
         encoder.signalSemaphore(graphicsTimeline, graphicsUse.value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
         latestGraphicsUseValue.accumulateAndGet(graphicsUse.value, Math::max);
@@ -386,6 +387,7 @@ public final class RtGpuExecutor {
     }
 
     private synchronized void latchFailure(Throwable failure) {
+        dev.comfyfluffy.caustica.rt.host.RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN, "a background GPU build failed", failure);
         if (executorFailure == null) {
             executorFailure = failure;
         } else if (executorFailure != failure) {
@@ -469,13 +471,13 @@ public final class RtGpuExecutor {
             RtContext.check(VK10.vkBeginCommandBuffer(cmd, bi), "vkBeginCommandBuffer(RT GPU executor)");
             // The previous batch has completed its host timeline wait before this storage rotates.
             // These are real GPU checkpoints, unlike the CPU-side recording breadcrumbs.
-            checkpoints.rotate();
+            if (checkpoints != null) checkpoints.rotate();
             for (Job job : batch) {
-                checkpoints.recordCheckpoint(cmd,
+                if (checkpoints != null) checkpoints.recordCheckpoint(cmd,
                         com.mojang.blaze3d.vulkan.checkpoints.CheckpointExtension.CheckpointType.BEGIN_RENDER_PASS,
                         () -> "RT async job " + job.build.value);
                 job.record.accept(cmd);
-                checkpoints.recordCheckpoint(cmd,
+                if (checkpoints != null) checkpoints.recordCheckpoint(cmd,
                         com.mojang.blaze3d.vulkan.checkpoints.CheckpointExtension.CheckpointType.END_RENDER_PASS,
                         () -> "RT async job " + job.build.value);
             }

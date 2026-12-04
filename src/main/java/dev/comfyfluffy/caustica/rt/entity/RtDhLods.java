@@ -85,7 +85,7 @@ public final class RtDhLods {
         Object level=Minecraft.getInstance().level;
         if(world!=level) {for(var e:cache.values())retire(e,frame);cache.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();buildCursor=0;world=level;selectionOrder.clear();lastCoverageKey=Long.MIN_VALUE;}
         selected.clear();instances=0;
-        if(level==null||!CausticaConfig.Rt.Visuals.DH_LODS.value())return selected;
+        if(level==null||!CausticaConfig.Rt.Visuals.DH_LODS.value()||dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh"))return selected;
         refreshBudget(ctx,frame);
         compactFinished(ctx,frame);
         // Over budget: give back the farthest sections first (a few per frame, never a stall).

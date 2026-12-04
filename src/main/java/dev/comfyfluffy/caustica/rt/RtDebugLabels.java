@@ -15,6 +15,9 @@ public final class RtDebugLabels {
         if (ctx == null || handle == 0L || label == null || label.isBlank()) {
             return;
         }
+        if (ctx.device() == null) {
+            return; // external device: its validation layer reports handles on its own
+        }
         ctx.device().instance().debug().setObjectName(ctx.vk(), objectType, handle, PREFIX + label);
     }
 
@@ -43,6 +46,9 @@ public final class RtDebugLabels {
             return Scope.NOOP;
         }
         VulkanDiagnostics.breadcrumb("record " + label + " cmd=0x" + Long.toUnsignedString(cmd.address(), 16));
+        if (ctx.host().external()) {
+            return dev.comfyfluffy.caustica.rt.host.RtHosts.scope(cmd, label);
+        }
         ctx.device().instance().debug().beginDebugGroup(cmd, () -> PREFIX + label);
         return () -> ctx.device().instance().debug().endDebugGroup(cmd);
     }

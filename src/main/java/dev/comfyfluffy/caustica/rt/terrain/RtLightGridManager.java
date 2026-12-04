@@ -269,7 +269,11 @@ final class RtLightGridManager {
         published = next;
         old.retire(ctx, ctx.gpuExecutor().latestGraphicsUse());
 
-        if (CausticaConfig.Rt.Lights.DUMP.value()) dumpNearbyLights(uploaded.data);
+        // Debug view 26 (block light parallax shadow) lists the lamps around the player as well, at most every 10 s.
+        boolean view26 = CausticaConfig.Rt.Composite.DEBUG_VIEW.value() == 26
+                && System.nanoTime() - lastView26DumpNanos > 10_000_000_000L;
+        if (view26) lastView26DumpNanos = System.nanoTime();
+        if (CausticaConfig.Rt.Lights.DUMP.value() || view26) dumpNearbyLights(uploaded.data);
 
         if (CausticaConfig.Rt.Lights.STATS.value()) {
             CausticaMod.LOGGER.info("RT light hierarchy {}: {} lights / {} section slots / {} light grid spans / {} KiB",
@@ -278,6 +282,8 @@ final class RtLightGridManager {
                     (uploaded.layout.totalBytes + 1023L) >> 10);
         }
     }
+
+    private static long lastView26DumpNanos = Long.MIN_VALUE / 2;
 
     private static void dumpNearbyLights(RtLightHierarchy.Data data) {
         var player = Minecraft.getInstance().player;
@@ -314,9 +320,15 @@ final class RtLightGridManager {
             float leR = RtLightHierarchy.unpackUnsignedFloat(packedLe & 0x7ff, 6);
             float leG = RtLightHierarchy.unpackUnsignedFloat((packedLe >>> 11) & 0x7ff, 6);
             float leB = RtLightHierarchy.unpackUnsignedFloat((packedLe >>> 22) & 0x3ff, 5);
-            CausticaMod.LOGGER.info("RT light[{}] world=({}, {}, {}) area={} Le=({}, {}, {})",
-                    light, x + data.rebaseX(), y + data.rebaseY(), z + data.rebaseZ(),
-                    area, leR, leG, leB);
+            float crossLen = (float) Math.sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
+            float flip = (Float.floatToRawIntBits(lights[record + 7]) & (1 << 30)) != 0 ? -1f : 1f;
+            float nx = crossLen > 0f ? flip * crossX / crossLen : 0f;
+            float ny = crossLen > 0f ? flip * crossY / crossLen : 0f;
+            float nz = crossLen > 0f ? flip * crossZ / crossLen : 0f;
+            CausticaMod.LOGGER.info(String.format(java.util.Locale.ROOT,
+                    "RT light[%d] world=(%.3f, %.3f, %.3f) dist=%.2f facing=(%.2f, %.2f, %.2f) area=%.5f Le=(%.2f, %.2f, %.2f)",
+                    light, x + data.rebaseX(), y + data.rebaseY(), z + data.rebaseZ(), Math.sqrt(dx * dx + dy * dy + dz * dz),
+                    nx, ny, nz, area, leR, leG, leB));
             dumped++;
         }
         CausticaMod.LOGGER.info("RT light dump: {} lights within {} blocks", dumped, (int) radius);

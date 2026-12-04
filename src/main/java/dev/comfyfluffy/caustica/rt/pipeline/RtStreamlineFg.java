@@ -163,7 +163,7 @@ public final class RtStreamlineFg {
 
     /** Backward-compatible requested gate used by existing render seams. */
     public static boolean enabled() {
-        return requested();
+        return requested() && !dev.comfyfluffy.caustica.rt.host.RtHosts.external();
     }
 
     public static boolean requested() {

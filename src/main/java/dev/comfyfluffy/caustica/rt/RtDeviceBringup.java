@@ -654,6 +654,31 @@ public final class RtDeviceBringup {
                 serBackend.label, physicalDevice.deviceName());
     }
 
+    /** The external device already exists with these features enabled (see {@code RtHosts}). */
+    public static void configureExternal(VkDevice device, String reorder, boolean micromaps, boolean wideLines,
+                                         float lineWidth, int overlaySamples, int computeFamily, int vendorId,
+                                         int driverVersion, String deviceName) {
+        if (!enabledByProperty()) {
+            return;
+        }
+        serBackend = "EXT".equals(reorder) ? SerBackend.EXT : SerBackend.NV;
+        ommEnabled = micromaps && ommRequested();
+        reflexEnabled = false;
+        presentIdEnabled = false;
+        wideLinesEnabled = wideLines;
+        maxLineWidth = lineWidth;
+        overlayMsaaSamples = overlaySamples;
+        // The host hands out the queue itself; these only say that there is one.
+        computeQueueFamilyIndex = computeFamily;
+        computeQueueIndex = 0;
+        disableNvReorder = InvocationReorderPolicy.disable(vendorId, deviceName, driverVersion,
+                System.getProperty("caustica.rt.disableReorder"));
+        rtRequested = true;
+        CausticaMod.LOGGER.info("Ray tracing on the external device: SER={}, opacityMicromap={}, raygen={}",
+                serBackend.label, ommEnabled, worldRaygenShader());
+        probe(device);
+    }
+
     /**
      * Post-creation verification: confirm the RT entry points actually loaded on the new
      * device and log the RT pipeline / acceleration-structure limits. If this logs "OK",

@@ -241,6 +241,12 @@ public final class VulkanDiagnostics {
         }
     }
 
+    /** The external device was created with or without VK_EXT_device_fault. */
+    public static void configureExternal(boolean deviceFault) {
+        deviceFaultEnabled = deviceFault;
+        deviceFaultVendorBinaryRequested = false;
+    }
+
     public static void breadcrumb(String label) {
         String entry = Instant.now() + " [" + Thread.currentThread().getName() + "] " + label;
         synchronized (BREADCRUMBS) {
