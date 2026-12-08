@@ -92,7 +92,12 @@ public final class ExtVkOptions {
             Path file = FMLPaths.GAMEDIR.get().resolve("config").resolve("caustica-extvk.properties");
             if (Files.exists(file)) {
                 for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                    if (line.trim().replace(" ", "").equals("hands=off")) {
+                    String compact = line.trim().replace(" ", "");
+                    // Stages of the game's own OpenGL world that stay undrawn under ray tracing (see GlWorldSkip).
+                    if (compact.startsWith("gl-skip=")) {
+                        GlWorldSkip.set(compact.substring("gl-skip=".length()));
+                    }
+                    if (compact.equals("hands=off")) {
                         FirstPersonHands.enabled = false;
                     }
                     if (line.trim().replace(" ", "").equals("direct-draws=off")) {

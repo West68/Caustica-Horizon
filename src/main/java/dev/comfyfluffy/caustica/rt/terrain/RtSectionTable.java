@@ -215,6 +215,7 @@ final class RtSectionTable {
         WaveGeom wave;
         boolean waveActive; // deformed last frame: needs one more pass to settle when it leaves range
         boolean waveInitialized; // motion buffer written at least once (it is created uninitialized)
+        float wavePrevTime = Float.NaN; // last waving timestamp written for this section (tracks half-rate dt)
         int slot = -1;
         int instanceIndex = -1;
 

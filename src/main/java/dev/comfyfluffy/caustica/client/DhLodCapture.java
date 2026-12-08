@@ -53,6 +53,7 @@ public final class DhLodCapture {
     private static final AtomicLong EMPTY_CAPTURES = new AtomicLong();
     private static final AtomicLong REFLECTION_FAILURES = new AtomicLong();
     private static final AtomicLong UNLOADS = new AtomicLong();
+    private static final AtomicLong CAPTURED_MODEL_QUADS = new AtomicLong();
 
     private static volatile Refs refs;
     private static volatile boolean abiUnavailable;
@@ -85,7 +86,7 @@ public final class DhLodCapture {
             // Dropping it prevents a cached parent from ever handing off to its fine siblings.
             if (quads.size()==0) EMPTY_CAPTURES.incrementAndGet();
             Object wrapper=r.levelWrapper.get(owner);
-            Object level=r.wrappedLevel.invoke(wrapper);
+            Object level=r.wrappedLevel(wrapper).invoke(wrapper);
             int minY=((Number)r.minHeight.invoke(wrapper)).intValue();
             SectionSnapshot snapshot = new SectionSnapshot(pos,
                     ((Number) r.getDetailLevel.invoke(null, pos)).intValue(),
@@ -191,6 +192,7 @@ public final class DhLodCapture {
                 if(wet)water++;
                 out.addModel(x,y,z,u,v,r.color.getInt(raw),r.textureTileId.getShort(raw),material,r.skyLight.getByte(raw),r.blockLight.getByte(raw),
                         d,transparent,wet,r.vegetation[Byte.toUnsignedInt(material)],!wet);
+                CAPTURED_MODEL_QUADS.incrementAndGet();
             }catch(Throwable unreadable){
                 throw new IllegalStateException("DH model snapshot is incomplete",unreadable);
             }
@@ -228,7 +230,9 @@ public final class DhLodCapture {
             return current;
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             abiUnavailable = true;
-            if (REFLECTION_FAILURES.incrementAndGet() == 1) CausticaMod.LOGGER.error("DH LOD capture ABI resolution failed; keeping near-field RT active", unavailable);
+            if (REFLECTION_FAILURES.incrementAndGet() == 1) CausticaMod.LOGGER.error(
+                    "DH LOD capture ABI resolution failed ({}); far LODs are left out of the ray traced picture until this is fixed",
+                    unavailable.getClass().getName() + ": " + unavailable.getMessage(), unavailable);
             return null;
         }
     }
@@ -257,6 +261,7 @@ public final class DhLodCapture {
         EMPTY_CAPTURES.set(0L);
         REFLECTION_FAILURES.set(0L);
         UNLOADS.set(0L);
+        CAPTURED_MODEL_QUADS.set(0L);
     }
 
     /** Bumped on every captured LOD mesh: stops changing once DH has nothing left to rebuild. */
@@ -298,6 +303,9 @@ public final class DhLodCapture {
                 + " triangles=" + CAPTURED_TRIANGLES.get()
                 + " waterQuads=" + CAPTURED_WATER_QUADS.get()
                 + " emptyCaptures=" + EMPTY_CAPTURES.get()
+                + " modelQuads=" + CAPTURED_MODEL_QUADS.get()
+                + " models=" + (refs != null && refs.modelLists != null)
+                + " abiUnavailable=" + abiUnavailable
                 + " reflectionFailures=" + REFLECTION_FAILURES.get()
                 + " unloads=" + UNLOADS.get();
     }
@@ -337,7 +345,9 @@ public final class DhLodCapture {
         final Class<?> quad;
         final boolean[] vegetation=new boolean[256];
         final Field opaque, transparent, levelWrapper, faceIndex;
-        final Method minHeight,wrappedLevel,renderEnabled;
+        final Method minHeight,renderEnabled;
+        /** Declared by the concrete per-platform wrapper (Forge/Fabric), so resolved from the live object. */
+        Method wrappedLevel;
         final Field x, y, z, widthEastWest, widthNorthSouth, color, textureTileId, material, skyLight,
                 blockLight, direction;
         final Method getDetailLevel, getMinBlockX, getMinBlockZ, fromIndex;
@@ -351,8 +361,13 @@ public final class DhLodCapture {
             Class<?> section=Class.forName("com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection");
             levelWrapper=levelWrapperField(section);
             renderEnabled=section.getMethod("getRenderingEnabled");
-            Class<?> wrapper=Class.forName("com.seibel.distanthorizons.common.wrappers.world.ClientLevelWrapper");
-            minHeight=wrapper.getMethod("getMinHeight");wrappedLevel=wrapper.getMethod("getWrappedMcObject");
+            // DH ships one client level wrapper per platform (ClientLevelWrapper for Fabric, a variant with a
+            // platform suffix for Forge). Loading the Fabric one on Forge throws ExceptionInInitializerError -
+            // its static fields are typed with Fabric's intermediary names - and that used to disable every LOD
+            // snapshot for the whole session. The section field's declared type is the interface both
+            // implementations share, so the height accessor is resolved there and never touches the class.
+            Class<?> wrapper=levelWrapper.getType();
+            minHeight=wrapper.getMethod("getMinHeight");
             faceIndex=Class.forName("com.seibel.distanthorizons.core.enums.EDhDirection").getField("faceIndex");
             opaque = builder.getDeclaredField("opaqueQuads"); opaque.setAccessible(true);
             transparent = builder.getDeclaredField("transparentQuads"); transparent.setAccessible(true);
@@ -375,6 +390,9 @@ public final class DhLodCapture {
                 mq=field("modelQuad");
                 off=new Field[]{field("modelOffsetX256"),field("modelOffsetY256"),field("modelOffsetZ256")};
                 cp=mq.getType().getField("cornerPositions");cp.setAccessible(true);
+                // Four corners of three 1/256-block units; anything else is an ABI we do not read.
+                if(cp.getType()!=int[].class || mq.getType().getField("CORNER_UNITS_PER_BLOCK").getInt(null)!=256)
+                    throw new NoSuchFieldException("unexpected DH block model corner layout");
             }catch(NoSuchFieldException olderDh){lists=null;lt=null;mq=cp=null;off=null;}
             modelLists=lists;modelTransparent=lt;modelQuad=mq;cornerPositions=cp;offset=off;
             Class<?> sectionPos = Class.forName("com.seibel.distanthorizons.core.pos.DhSectionPos");
@@ -401,6 +419,16 @@ public final class DhLodCapture {
             Field f = quad.getField(name);
             f.setAccessible(true);
             return f;
+        }
+
+        /** The wrapper's own level accessor exists only on the concrete platform class; resolve it once. */
+        Method wrappedLevel(Object wrapper) throws ReflectiveOperationException {
+            Method m = wrappedLevel;
+            if (m == null || !m.getDeclaringClass().isInstance(wrapper)) {
+                m = wrapper.getClass().getMethod("getWrappedMcObject");
+                wrappedLevel = m;
+            }
+            return m;
         }
     }
 }

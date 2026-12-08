@@ -35,7 +35,7 @@ public final class DistantHorizonsCompat {
     /** DH's own raster output (color/depth targets, SSAO, fades, fog, TAA, boxes) is never read while Caustica RT
      *  draws the world: LOD geometry is captured on DH's build thread and traced in hardware. Skipping it saves
      *  ~13 screen-sized targets (~200 MiB at 2560x1440) and their per-frame passes. A failed RT returns to vanilla. */
-    public static boolean rasterUnused(){return capturing || dev.comfyfluffy.caustica.client.VanillaRenderController.rtRuntimeWorkRequested();}
+    public static boolean rasterUnused(){return capturing || (VanillaRenderController.rtRuntimeWorkRequested() && dev.comfyfluffy.caustica.rt.entity.RtDhLods.INSTANCE.hasPublishedGeometry());}
     public static void texturesCleared(){if(capturing)cleared=true;}
     public static Matrix4fc viewProjection(){return vp;}
     public static Matrix4fc inverseViewProjection(){return inverse;}

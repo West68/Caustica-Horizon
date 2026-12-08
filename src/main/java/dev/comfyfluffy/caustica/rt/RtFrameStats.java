@@ -62,6 +62,8 @@ public final class RtFrameStats {
                     "entity.capture.append.copy",
                     "entity.capture.append.blas",
                     "entity.uploadFlush",
+                    "entity.motionFlush",
+                    "entity.tableFlush",
                     "entity.blockEntities",
                     "entity.particles",
                     "entity.fwaAnimations",
@@ -90,7 +92,8 @@ public final class RtFrameStats {
                     "entityPackedBytes", "entityPackedPaddingBytes", "entityRetainedGeometryBytes",
                     "entityFrameListsWaits", "entityTableWaits", "entitySlotWaits",
                     "entityGraphicsWaitNanos", "entityMotionFlushes", "entityTableFlushes",
-                    "entityBlockEntityRetirements", "entitySlotRetirements", "entityTableRetirements"},
+                    "entityMotionFlushBytes", "wavingDispatches", "wavingVertices",
+                    "dhSections", "dhQuads", "directDrawsCaptured", "entityBlockEntityRetirements", "entitySlotRetirements", "entityTableRetirements"},
             true);
 
     private static final List<GarbageCollectorMXBean> GC_BEANS = ManagementFactory.getGarbageCollectorMXBeans();

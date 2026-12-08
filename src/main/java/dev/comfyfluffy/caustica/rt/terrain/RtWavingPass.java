@@ -6,6 +6,8 @@ import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.terrain.RtSectionTable.SectionGeom;
+import org.joml.FrustumIntersection;
+import org.joml.Matrix4fc;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -44,13 +46,20 @@ import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 public final class RtWavingPass {
     private static final String SHADER = "/caustica/rt/waving.comp.spv";
     private static final int PUSH_BYTES = 80;
+    /** Always update sections within this distance (blocks) every frame so nearby mirror/water reflections stay live. */
+    private static final double NEAR_ALWAYS_UPDATE_DIST = 16.0;
+    /** Beyond this distance (blocks), visible sections update on alternating frames by section coordinate parity. */
+    private static final double FAR_HALF_RATE_DIST = 24.0;
+    /** Pad section AABB when testing the camera frustum to cover foliage sway amplitude and fast turns. */
+    private static final float FRUSTUM_MARGIN = 2.0f;
     private static RtWavingPass instance;
     private static boolean failed;
 
     private final RtContext ctx;
     private final long layout, pipeline;
     private final long startNanos = System.nanoTime();
-    private float prevTime = Float.NaN;
+    private final FrustumIntersection frustum = new FrustumIntersection();
+    private int frameIndex = 0;
     private final List<RtAccel.PreparedBlas> refits = new ArrayList<>();
 
     private RtWavingPass(RtContext ctx, long layout, long pipeline) {
@@ -64,7 +73,7 @@ public final class RtWavingPass {
      * sections refit (0 records nothing).
      */
     public static int record(RtContext ctx, VkCommandBuffer cmd, RtTerrain terrain,
-                             double camX, double camY, double camZ, float rain) {
+                             double camX, double camY, double camZ, float rain, Matrix4fc viewProj) {
         RtWaving.publish(camX, camY, camZ);
         if (terrain == null || failed || dev.comfyfluffy.caustica.rt.host.RtHosts.off("waving")) return 0;
         terrain.syncWaveData(camX, camY, camZ);
@@ -77,14 +86,18 @@ public final class RtWavingPass {
                 return 0;
             }
         }
-        return instance.recordFrame(cmd, terrain, camX, camY, camZ, rain);
+        return instance.recordFrame(cmd, terrain, camX, camY, camZ, rain, viewProj);
     }
 
-    private int recordFrame(VkCommandBuffer cmd, RtTerrain terrain, double camX, double camY, double camZ, float rain) {
+    private int recordFrame(VkCommandBuffer cmd, RtTerrain terrain, double camX, double camY, double camZ,
+                            float rain, Matrix4fc viewProj) {
         float speed = 1f;
         float time = (float) (((System.nanoTime() - startNanos) * 1e-9) % 3600.0) * speed;
-        float before = Float.isNaN(prevTime) || time < prevTime ? time : prevTime;
-        prevTime = time;
+        int frameParity = frameIndex++ & 1;
+        boolean hasFrustum = viewProj != null;
+        if (hasFrustum) {
+            frustum.set(viewProj);
+        }
         boolean enabled = RtWaving.enabled();
         float strength = enabled ? CausticaConfig.Rt.Visuals.WAVING_PLANTS.value() : 0f;
         float range = RtWaving.range();
@@ -93,17 +106,48 @@ public final class RtWavingPass {
              RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "waving foliage")) {
             ByteBuffer push = stack.malloc(PUSH_BYTES);
             boolean bound = false;
+            long vertices = 0L;
             for (SectionGeom g : terrain.waveSections()) {
                 RtSectionTable.WaveGeom wave = g.wave;
-                double distance = RtWaving.distanceToSection(g.sx >> 4, g.sy >> 4, g.sz >> 4);
+                int scx = g.sx >> 4, scy = g.sy >> 4, scz = g.sz >> 4;
+                double distance = RtWaving.distanceToSection(scx, scy, scz);
                 boolean inRange = enabled && distance < range;
-                // Data sections reach range + 40 blocks, but only in-range ones are waved. The motion buffer
-                // is allocated uninitialized and the hit shader reads it for every data section, so each one
-                // gets a single rest pass (strength 0: rest positions, zero motion) when it first appears.
-                // Garbage motion vectors made DLSS RR smear black blocks into the grass.
-                if (!inRange && !g.waveActive && g.waveInitialized) continue;
-                g.waveActive = inRange;
-                g.waveInitialized = true;
+                boolean shouldWave = inRange;
+                if (shouldWave && distance > NEAR_ALWAYS_UPDATE_DIST && hasFrustum) {
+                    float minX = (float) (g.sx - camX) - FRUSTUM_MARGIN;
+                    float minY = (float) (g.sy - camY) - FRUSTUM_MARGIN;
+                    float minZ = (float) (g.sz - camZ) - FRUSTUM_MARGIN;
+                    shouldWave = frustum.testAab(
+                            minX, minY, minZ,
+                            minX + 16f + FRUSTUM_MARGIN * 2f,
+                            minY + 16f + FRUSTUM_MARGIN * 2f,
+                            minZ + 16f + FRUSTUM_MARGIN * 2f);
+                }
+                // Data sections reach range + 40 blocks, but only active in-range/in-frustum ones are waved.
+                // The motion buffer is allocated uninitialized and the hit shader reads it for every data section,
+                // so each one gets a single rest pass (strength 0: rest positions, zero motion) when it first appears,
+                // and another rest pass when leaving active state so stale velocity never smears DLSS-RR.
+                if (!shouldWave) {
+                    if (!g.waveActive && g.waveInitialized) continue;
+                    g.waveActive = false;
+                    g.waveInitialized = true;
+                    g.wavePrevTime = Float.NaN;
+                } else {
+                    if (distance > FAR_HALF_RATE_DIST && g.waveActive && g.waveInitialized
+                            && (((scx + scy + scz) & 1) != frameParity)) {
+                        // Far visible section: update on alternating frames, preserving waveActive and wavePrevTime.
+                        continue;
+                    }
+                    g.waveActive = true;
+                    g.waveInitialized = true;
+                }
+                float sectionBefore;
+                if (shouldWave) {
+                    sectionBefore = Float.isNaN(g.wavePrevTime) || time < g.wavePrevTime ? time : g.wavePrevTime;
+                    g.wavePrevTime = time;
+                } else {
+                    sectionBefore = time;
+                }
                 if (!bound) {
                     // Earlier frames' traces (hit shaders read the motion, rays the BLAS) and refits must finish
                     // before this frame overwrites positions/motion and refits the same BLAS in place.
@@ -122,12 +166,16 @@ public final class RtWavingPass {
                         .putLong(16, wave.positions().deviceAddress).putLong(24, b.disp().deviceAddress)
                         .putFloat(32, ox).putFloat(36, g.sy).putFloat(40, oz).putInt(44, b.vertexCount())
                         .putFloat(48, (float) (camX - g.sx)).putFloat(52, (float) (camY - g.sy)).putFloat(56, (float) (camZ - g.sz))
-                        .putFloat(60, time).putFloat(64, before).putFloat(68, rain)
-                        .putFloat(72, inRange ? strength : 0f).putFloat(76, range);
+                        .putFloat(60, time).putFloat(64, sectionBefore).putFloat(68, rain)
+                        .putFloat(72, shouldWave ? strength : 0f).putFloat(76, range);
                 VK10.vkCmdPushConstants(cmd, layout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
                 VK10.vkCmdDispatch(cmd, (b.vertexCount() + 127) / 128, 1, 1);
+                vertices += b.vertexCount();
                 refits.add(wave.blas().terrainRefit(b.refitScratch()[0]));
             }
+            // Per-frame waving cost, so a frame that refits the whole range every frame is visible in the log.
+            dev.comfyfluffy.caustica.rt.RtFrameStats.FRAME.count("wavingDispatches", refits.size());
+            dev.comfyfluffy.caustica.rt.RtFrameStats.FRAME.count("wavingVertices", vertices);
             if (refits.isEmpty()) return 0;
             // Positions → AS build input; motion → hit shaders.
             barrier(cmd, stack, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,

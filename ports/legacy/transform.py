@@ -532,6 +532,8 @@ def entities(p):
             double iz = fresh ? entity.getZ() : net.minecraft.util.Mth.lerp(time, entity.zOld, entity.getZ());
             capture.reset(prev != null ? prev.size / 3 : 0);
             resetPoseStack(entityPoseStack);
+            boolean restoreSelfPass = self && dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.isFirstPersonModelActive(entity);
+            boolean prevSelfPass = restoreSelfPass && dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.setFirstPersonPass(false);
             collector.begin(capture);
             try {
                 // Around the entity itself; its place in the world is in the instance transform.
@@ -545,6 +547,12 @@ def entities(p):
                     for (int p = 0; p < capture.prim.size(); p += 12) {
                         capture.prim.set(p + 9, Float.intBitsToFloat(Float.floatToRawIntBits(capture.prim.getFloat(p + 9)) | 4096));
                     }
+                } else if (entity instanceof net.minecraft.world.entity.decoration.ItemFrame) {
+                    // 2D items in item frames are cutout quads hovering right in front of the leather backing;
+                    // preserve cutout alpha-testing on indirect rays without shifting sun shadows (armorSkinLit).
+                    for (int p = 0; p < capture.prim.size(); p += 12) {
+                        capture.prim.set(p + 9, Float.intBitsToFloat(Float.floatToRawIntBits(capture.prim.getFloat(p + 9)) | 32768));
+                    }
                 }
             } catch (Exception e) {
                 // One broken renderer, often of another mod, must not end ray tracing.
@@ -554,6 +562,9 @@ def entities(p):
             } finally {
                 collector.discard();
                 resetPoseStack(entityPoseStack);
+                if (restoreSelfPass) {
+                    dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.setFirstPersonPass(prevSelfPass);
+                }
             }
             if (capture.isEmpty()) {
                 continue;
@@ -569,6 +580,51 @@ def entities(p):
             build.logicalCount++;
             RtFrameStats.FRAME.count("entitiesCaptured", 1);
             captured++;
+        }
+        if (firstPerson && cameraEntity != null && cameraEntity == mc.player
+                && !cameraEntity.isSpectator()
+                && !(cameraEntity instanceof net.minecraft.world.entity.LivingEntity living && living.isSleeping())
+                && !brokenRenderers.contains(cameraEntity.getType())
+                && !build.full()
+                && dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.isFirstPersonModelActive(cameraEntity)) {
+            float fpTime = partial;
+            boolean fresh = cameraEntity.tickCount == 0;
+            double ix = fresh ? cameraEntity.getX() : net.minecraft.util.Mth.lerp(fpTime, cameraEntity.xOld, cameraEntity.getX());
+            double iy = fresh ? cameraEntity.getY() : net.minecraft.util.Mth.lerp(fpTime, cameraEntity.yOld, cameraEntity.getY());
+            double iz = fresh ? cameraEntity.getZ() : net.minecraft.util.Mth.lerp(fpTime, cameraEntity.zOld, cameraEntity.getZ());
+            EntityPrev prev = prevVerts.get(CAMERA_BODY_KEY);
+            capture.reset(prev != null ? prev.size / 3 : 0);
+            resetPoseStack(entityPoseStack);
+            collector.begin(capture);
+            boolean prevPass = dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.setFirstPersonPass(true);
+            try {
+                dispatcher.render(cameraEntity, 0.0, 0.0, 0.0,
+                        net.minecraft.util.Mth.lerp(fpTime, cameraEntity.yRotO, cameraEntity.getYRot()),
+                        fpTime, entityPoseStack, collector, dispatcher.getPackedLightCoords(cameraEntity, fpTime));
+                collector.end();
+                for (int p = 0; p < capture.prim.size(); p += 12) {
+                    capture.prim.set(p + 9, Float.intBitsToFloat(Float.floatToRawIntBits(capture.prim.getFloat(p + 9)) | 4096));
+                }
+            } catch (Exception e) {
+                RtHosts.error(ExtVkMonitor.Module.ENTITIES, "playerAnimator first-person arm capture failed", e);
+            } finally {
+                dev.comfyfluffy.caustica.legacy.PlayerAnimatorCompat.setFirstPersonPass(prevPass);
+                collector.discard();
+                resetPoseStack(entityPoseStack);
+            }
+            if (!capture.isEmpty()) {
+                Motion motion = uploadVertexMotion(ctx, build, capture.verts, prev, ix, iy, iz);
+                curVerts.put(CAMERA_BODY_KEY, storeEntityPrev(prev, capture.verts, ix, iy, iz));
+                int fpMask = MASK_PRIMARY | 0x20;
+                float x = (float) (ix - rbx);
+                float y = (float) (iy - rby);
+                float z = (float) (iz - rbz);
+                if (!appendRigidReuse(ctx, build, motion, CAMERA_BODY_KEY, fpMask, x, y, z)) {
+                    appendCapture(ctx, build, motion, CAMERA_BODY_KEY, ENTITY_BIT, fpMask, translationTransform(x, y, z));
+                }
+                build.logicalCount++;
+                RtFrameStats.FRAME.count("entitiesCaptured", 1);
+            }
         }
         Int2ObjectOpenHashMap<EntityPrev> old = prevVerts;
         prevVerts = curVerts;

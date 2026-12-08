@@ -62,18 +62,24 @@ final class WorldOverlays {
     }
 
     private static boolean shouldShowName(EntityRenderer<?> renderer, Entity entity) {
-        try {
-            if (shouldShowName == null && !shouldShowNameFailed) {
-                shouldShowName = EntityRenderer.class.getDeclaredMethod("shouldShowName", Entity.class);
-                shouldShowName.setAccessible(true);
-            }
-            if (shouldShowName != null) {
+        if (!shouldShowNameFailed) {
+            try {
+                if (shouldShowName == null) {
+                    try {
+                        shouldShowName = net.minecraftforge.fml.util.ObfuscationReflectionHelper.findMethod(
+                                EntityRenderer.class, "m_6512_", Entity.class);
+                    } catch (RuntimeException e) {
+                        Method fallback = EntityRenderer.class.getDeclaredMethod("shouldShowName", Entity.class);
+                        fallback.setAccessible(true);
+                        shouldShowName = fallback;
+                    }
+                }
                 return (boolean) shouldShowName.invoke(renderer, entity);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                shouldShowNameFailed = true;
+                shouldShowName = null;
+                CausticaMod.LOGGER.warn("[Caustica RT] name tags: the game's visibility check is not reachable; showing custom names only", e);
             }
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            shouldShowNameFailed = true;
-            shouldShowName = null;
-            CausticaMod.LOGGER.warn("[Caustica RT] name tags: the game's visibility check is not reachable; showing custom names only", e);
         }
         return entity.shouldShowName();
     }

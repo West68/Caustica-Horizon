@@ -2410,11 +2410,9 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                     float3 waterSpec = rrSpecularAlbedo(float3(waterF0, waterF0, waterF0), gv_rough * gv_rough, cosI);
                     gv_albedo = float3(0.0, 0.0, 0.0);
                     gv_specAlb = waterSpec;
-                    if (!reflectNow && waterGuidePrefix && waterPlaneF < 0.5 && bounce < maxBounces) {
-                        gvBounce = bounce + 1;
-                        psrPrimarySpec = max(psrPrimarySpec, waterPlaneF);
-                        gv_psr = true;
-                    } else if (reflectNow && waterGuidePrefix && waterPlaneF < 0.5) {
+                    // 引导必须与随机的菲涅尔分支无关：反射/透射像素统一用同一条补查路径，
+                    // 否则相邻像素的 depth/normal/rough/MV 来源不同，RR 会糊屏并出现硬块。
+                    if (waterGuidePrefix && waterPlaneF < 0.5) {
                         float3 refractedAlbedo, refractedSpecAlbedo, refractedNormal;
                         float refractedRoughness;
                         refractedGuideHit(hitPos, rd, waterPlaneNormal, waterPlaneNormal, inWater, materialIor, cameraVisibilityPath, showWaterBody && materialEntering, rayConeWidth, rayConeSpread,

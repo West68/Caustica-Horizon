@@ -119,6 +119,21 @@ public final class DirectDraws {
         inStage = false;
     }
 
+    /**
+     * True when the game's own immediate-mode batch for the stage being drawn is not needed: the traced picture
+     * already contains that geometry and {@link GlFallback} only restores GL colour where GL is clearly nearer.
+     * Off unless {@code gl-skip=} names the stage (see GlWorldSkip); the capture above has already read the
+     * vertices, so the ray tracer keeps the geometry either way.
+     */
+    public static boolean skipCurrentStage() {
+        return !broken && stage != null && ExtVkBridge.tracing() && skipsStage();
+    }
+
+    private static boolean skipsStage() {
+        int i = ExtVkBridge.stageIndex(stage);
+        return i >= 0 && i < GlWorldTimer.STAGES.length && GlWorldSkip.skips(GlWorldTimer.STAGES[i]);
+    }
+
     /** The camera rotation of this frame, before the scene is built. */
     static void setView(Matrix4fc view) {
         view.invert(VIEW_INVERSE);

@@ -1292,7 +1292,7 @@ public final class RtComposite {
             // Waving foliage: deform nearby foliage sections and refit their BLAS before the TLAS build.
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.waving")) {
                 RtFrameStats.FRAME.count("wavingSections",
-                        dev.comfyfluffy.caustica.rt.terrain.RtWavingPass.record(ctx, cmd, terrain, camX, camY, camZ, rain));
+                        dev.comfyfluffy.caustica.rt.terrain.RtWavingPass.record(ctx, cmd, terrain, camX, camY, camZ, rain, mvCurProjView));
             }
             // Build the entity BLAS, the TLAS that references it and the terrain BLAS, then the trace.
             // Barriers separate each stage; the graphics-use timeline guards resource reuse.

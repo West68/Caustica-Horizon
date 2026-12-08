@@ -66,6 +66,9 @@ final class ExtVkBridge {
         dev.comfyfluffy.caustica.legacy.SharedBuffers.replay = DirectDraws::replay;
         // Before any other mod handles a world stage: what they draw directly is theirs (see DirectDraws).
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (RenderLevelStageEvent event) -> {
+            if (ExtVkBridge.tracing()) {
+                GlWorldTimer.stage(stageIndex(event.getStage())); // this stage's GPU time, before anything draws
+            }
             if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS && ExtVkBridge.tracing()) {
                 GlFallback.snapshotTerrain(Minecraft.getInstance().getMainRenderTarget()); // before mods draw here
             }
@@ -91,6 +94,7 @@ final class ExtVkBridge {
             ExtVkWindow.renderStart();
             WorldOverlays.frameStart();
             GlFallback.frameStart();
+            GlWorldTimer.reset();
             DirectDraws.frameStart();
             EndOfDaysCompat.frame();
             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.clear();
@@ -232,6 +236,33 @@ final class ExtVkBridge {
     private static void onShutdown(GameShuttingDownEvent event) {
         FullRenderer.shutdown();
         ExtVk.stop();
+    }
+
+    /**
+     * The interval a level stage opens (see {@link GlWorldTimer#STAGES}); {@code STAGES.length} for AFTER_LEVEL,
+     * which only closes the last one, and -1 for a stage that is not measured. Compared by name: the source
+     * conversion for this port does not keep enum constants usable in switch labels.
+     */
+    private static RenderLevelStageEvent.Stage[] stageOrder;
+
+    static int stageIndex(RenderLevelStageEvent.Stage stage) {
+        // Compared by identity: on 1.20.1 a stage's toString() is its registry name ("minecraft:after_sky").
+        if (stageOrder == null) {
+            stageOrder = new RenderLevelStageEvent.Stage[]{RenderLevelStageEvent.Stage.AFTER_SKY,
+                    RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS,
+                    RenderLevelStageEvent.Stage.AFTER_CUTOUT_MIPPED_BLOCKS_BLOCKS,
+                    RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS, RenderLevelStageEvent.Stage.AFTER_ENTITIES,
+                    RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES,
+                    RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS,
+                    RenderLevelStageEvent.Stage.AFTER_TRIPWIRE_BLOCKS, RenderLevelStageEvent.Stage.AFTER_PARTICLES,
+                    RenderLevelStageEvent.Stage.AFTER_WEATHER, RenderLevelStageEvent.Stage.AFTER_LEVEL};
+        }
+        for (int i = 0; i < stageOrder.length; i++) {
+            if (stageOrder[i] == stage) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static int cell(int x, int y, int z) {
