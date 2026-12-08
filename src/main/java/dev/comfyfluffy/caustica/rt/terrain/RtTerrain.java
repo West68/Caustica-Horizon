@@ -95,6 +95,9 @@ import dev.comfyfluffy.caustica.rt.terrain.RtSectionTable.SectionGeom;
 public final class RtTerrain {
     // The render thread snapshots and publishes; workers mesh, allocate/fill, prepare BLAS/OMM objects,
     // and enqueue builds. The streaming pass is bounded so render-thread bookkeeping stays flat.
+    private static final int STEADY_FRAME_DISPATCH_CAP = Math.max(1, Integer.getInteger("caustica.rt.frameDispatchCap", 8));
+    private static final int STEADY_FRAME_PUBLISH_CAP = Math.max(1, Integer.getInteger("caustica.rt.framePublishCap", 8));
+
     private static int asyncDispatchPerPass() {
         return CausticaConfig.Rt.Terrain.ASYNC_DISPATCH_PER_PASS.value();
     }
@@ -550,7 +553,7 @@ public final class RtTerrain {
         // streamed recently — loading screen, no world rendering — drive it from here with the bigger
         // bounded fallback pass so the world still fills.
         if (System.nanoTime() - lastFrameStreamNanos > STREAM_FALLBACK_AFTER_NANOS) {
-            stream(ctx);
+            stream(ctx, false);
         }
     }
 
@@ -561,7 +564,7 @@ public final class RtTerrain {
             return;
         }
         lastFrameStreamNanos = System.nanoTime();
-        stream(ctx);
+        stream(ctx, ready && resident.size() >= 64);
     }
 
     /**
@@ -569,7 +572,7 @@ public final class RtTerrain {
      * new section snapshots to the worker pool. Per-pass result and dispatch caps bound render-thread
      * work. Skips silently when there is nothing to do (no stats row).
      */
-    private void stream(RtContext ctx) {
+    private void stream(RtContext ctx, boolean steadyFrame) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || mc.player == null) {
@@ -590,8 +593,9 @@ public final class RtTerrain {
         ClientChunkCache chunkSource = level.getChunkSource();
 
         // Drain completed GPU builds first — publication is visible fill progress, so it gets priority.
+        int resultCap = steadyFrame ? Math.min(completionResultsPerPass(), STEADY_FRAME_PUBLISH_CAP) : completionResultsPerPass();
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.drainCompletion")) {
-            drainCompletedBuilds(ctx, prepared, removed, completionResultsPerPass());
+            drainCompletedBuilds(ctx, prepared, removed, resultCap);
         }
 
         if (!removed.isEmpty() || !prepared.isEmpty()) {
@@ -613,7 +617,8 @@ public final class RtTerrain {
         // Snapshot and dispatch a bounded number of new worker-owned section builds.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.snapshotDispatch")) {
             DispatchContext dispatch = null;
-            int dispatchSlots = Math.min(asyncDispatchPerPass(), Math.max(0, maxInflight() - inFlight.size()));
+            int dispatchCap = steadyFrame ? Math.min(asyncDispatchPerPass(), STEADY_FRAME_DISPATCH_CAP) : asyncDispatchPerPass();
+            int dispatchSlots = Math.min(dispatchCap, Math.max(0, maxInflight() - inFlight.size()));
             if (dispatchSlots > 0 && !reextract.isEmpty()) {
                 if (dispatch == null) {
                     dispatch = dispatchContext(ctx, level);

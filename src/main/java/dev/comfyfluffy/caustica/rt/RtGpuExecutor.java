@@ -38,7 +38,7 @@ import static org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACI
  * queue-synchronization rule without coordinating a host mutex with Blaze3D.
  */
 public final class RtGpuExecutor {
-    private static final int MAX_BUILD_BATCH = 32;
+    private static final int MAX_BUILD_BATCH = Math.max(1, Integer.getInteger("caustica.rt.gpuBuildBatch", 8));
     private static final Job STOP = new Job(null, null, null, null, null);
     private static final Job WAKE = new Job(null, null, null, null, null);
     private static final long TERRAIN_READ_STAGES =

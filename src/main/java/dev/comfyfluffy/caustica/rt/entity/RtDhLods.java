@@ -24,6 +24,10 @@ public final class RtDhLods {
     private static final long MIN_BUDGET=512L*1024*1024, VRAM_RESERVE=768L*1024*1024;
     private long budget=BUDGET, nextBudgetFrame, growHoldUntil, fgSince=-1;
     private static final int KEEP=6;
+    /** Section builds admitted per frame. 4 was chosen for throughput; 2 halves the BLAS-build spikes that
+     *  show up in the frame-time profile, at the cost of the far field filling in over more frames. */
+    private static final int BUILDS_PER_FRAME=Integer.getInteger("caustica.rt.dhBuildsPerFrame",2);
+    private static final int COMPACTIONS_PER_FRAME=Math.max(1,Integer.getInteger("caustica.rt.dhCompactionsPerFrame",4));
     public static final class Entry {
         public final DhLodCapture.SectionSnapshot snapshot;
         public final RtBuffer geometry;
@@ -51,6 +55,9 @@ public final class RtDhLods {
     private final Map<Long,Request> retried=new HashMap<>();
     private final List<Retired> retired=new ArrayList<>();
     private final ArrayList<Entry> selected=new ArrayList<>();
+    /** Set while the JVM heap is near its ceiling: no new LOD imports, existing sections keep drawing. */
+    private boolean heapPressure;
+    private long lastStatsFrame=-1;
     private Object world;
     private RtBuffer counters;
     public long counterAddress(RtContext ctx) {
@@ -69,6 +76,20 @@ public final class RtDhLods {
     private long evictBudget,evictUnwanted,replaced,budgetBelowBytes;
     private long lastStatsLog;
     private int instances,buildCursor,wantedSections;
+    // DH's own OpenGL LOD draw may only be cancelled when this frame's traced picture really contains LODs.
+    // With no snapshot (DH bridge down, DH still building, LODs switched off) cancelling it removed the whole
+    // far field from both pictures; the mixin asks this flag instead of "is the ray tracer running".
+    private volatile boolean published;
+    private long glDrawsSkipped,glDrawsAllowed;
+    public boolean hasPublishedGeometry() {
+        return published;
+    }
+    public void recordDhRasterSkipped() {
+        glDrawsSkipped++;
+    }
+    public void recordDhRasterAllowed() {
+        glDrawsAllowed++;
+    }
     private final DhLodOrderCache selectionOrder=new DhLodOrderCache();
     private long lastCoverageKey=Long.MIN_VALUE;
     private final DhTerrainCoverage coverage=new DhTerrainCoverage();
@@ -85,7 +106,7 @@ public final class RtDhLods {
         Object level=Minecraft.getInstance().level;
         if(world!=level) {for(var e:cache.values())retire(e,frame);cache.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();buildCursor=0;world=level;selectionOrder.clear();lastCoverageKey=Long.MIN_VALUE;}
         selected.clear();instances=0;
-        if(level==null||!CausticaConfig.Rt.Visuals.DH_LODS.value()||dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh"))return selected;
+        if(level==null||!CausticaConfig.Rt.Visuals.DH_LODS.value()||dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh")){published=false;return selected;}
         refreshBudget(ctx,frame);
         compactFinished(ctx,frame);
         // Over budget: give back the farthest sections first (a few per frame, never a stall).
@@ -144,13 +165,30 @@ public final class RtDhLods {
              else if(open && cum+est<=soft && mayReturn(s,x,z)){cum+=est;allowed.add(s.pos());}
              else open=false;}}
         int attempts=0,quads=0;
+        // Heap valve. Every import allocates the packed geometry, a BLAS and its scratch, and a heap that is
+        // already near its ceiling turns that into a GC death spiral: the frame time goes to tens of seconds
+        // and the FPS never recovers. Existing sections keep rendering; only new imports wait for headroom.
+        Runtime memRt=Runtime.getRuntime();
+        long memMax=memRt.maxMemory(),memUsed=memRt.totalMemory()-memRt.freeMemory();
+        boolean pressure=memMax>0&&memUsed*100L>=memMax*88L;
+        if(pressure!=heapPressure) {
+            heapPressure=pressure;
+            if(pressure)dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn("[DH-RT] heap {}% of {} MiB: pausing new LOD imports",memUsed*100L/Math.max(1,memMax),memMax>>20);
+            else dev.comfyfluffy.caustica.CausticaMod.LOGGER.info("[DH-RT] heap back to {}%: resuming LOD imports",memUsed*100L/Math.max(1,memMax));
+        }
+        if(frame%1200==0&&lastStatsFrame!=frame) {
+            lastStatsFrame=frame;
+            dev.comfyfluffy.caustica.CausticaMod.LOGGER.info("[DH-RT] mem used={} MiB max={} MiB ({}%) store={} resident={} retired={} retryAfter={} retried={} budgetEvicted={} gpu={} MiB",
+                    memUsed>>20,memMax>>20,memUsed*100L/Math.max(1,memMax),DhLodCapture.sectionCount(),cache.size(),retired.size(),
+                    retryAfter.size(),retried.size(),budgetEvicted.size(),bytes>>20);
+        }
         for(var s:work) {
             Entry e=cache.get(s.pos());
             if(s.quads().isEmpty())continue;
             int wantedResolution=64;
             Request oldRequest=retried.get(s.pos());
             if(oldRequest==null || oldRequest.version()!=s.version() || oldRequest.resolution()!=wantedResolution)retryAfter.remove(s.pos());
-            if((e==null || e.snapshot.version()!=s.version() || e.resolution!=wantedResolution) && allowed.contains(s.pos()) && attempts<4 && quads<65536 && frame>=retryAfter.getOrDefault(s.pos(),0L)) {
+            if(!heapPressure && (e==null || e.snapshot.version()!=s.version() || e.resolution!=wantedResolution) && allowed.contains(s.pos()) && attempts<BUILDS_PER_FRAME && quads<65536 && frame>=retryAfter.getOrDefault(s.pos(),0L)) {
                 attempts++;meshAttempts++;retried.put(s.pos(),new Request(s.version(),wantedResolution));
                 int meshResolution=64;var mesh=s;
                 int count=mesh.quads().size();long required=DhPackedQuads.bytes(count);
@@ -189,7 +227,7 @@ public final class RtDhLods {
         for(var s:publication)if(!s.quads().isEmpty() && selected.size()<MAX_SECTIONS){selected.add(cache.get(s.pos()));keep.add(s.pos());}
         for(var s:snapshots)if(s.quads().isEmpty())keep.remove(s.pos());
         for(var it=cache.entrySet().iterator();it.hasNext();) {var e=it.next();if(!keep.contains(e.getKey())){retire(e.getValue(),frame);it.remove();evictUnwanted++;}}
-        instances=selected.size();return selected;
+        instances=selected.size();published=instances>0;return selected;
     }
     private void refreshBudget(RtContext ctx,long frame) {
         if(frame<nextBudgetFrame)return;
@@ -240,7 +278,7 @@ public final class RtDhLods {
     private void compactFinished(RtContext ctx,long frame){
         int started=0;
         for(var e:cache.values()){
-            if(started>=32)break;
+            if(started>=COMPACTIONS_PER_FRAME)break;
             if(e.pending||e.compactDone||frame<e.compactAfter)continue;
             e.compactDone=true;
             RtAccel.PersistentBuild c;
@@ -297,7 +335,7 @@ public final class RtDhLods {
         for(var e:cache.values()){RtAccel.destroyEntityAccel(e.accel,e.backing);e.geometry.destroy();}
         if(counters!=null){counters.destroy();counters=null;}
         DhLodMaterials.INSTANCE.shutdown();
-        cache.clear();compactions.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();selected.clear();world=null;selectionOrder.clear();bytes=0;instances=0;buildCursor=0;wantedSections=0;
+        cache.clear();compactions.clear();retryAfter.clear();budgetEvicted.clear();evictedAtBudget.clear();retried.clear();selected.clear();world=null;selectionOrder.clear();bytes=0;instances=0;buildCursor=0;wantedSections=0;published=false;
     }
     /** Menu ticks release LOD resources once the existing graphics timeline proves completion, without waiting. */
     public void releaseIfWorldClosed(RtContext ctx) {
@@ -307,7 +345,8 @@ public final class RtDhLods {
         shutdown();DhLodCapture.clear();
     }
     public String stats(){return "rawInstances="+selected.stream().filter(e->e.resolution==64).count()+" instances="+instances+" wanted="+wantedSections+" resident="+cache.size()+" bytes="+bytes+" builds="+builds+" evictions="+evictions+" meshAttempts="+meshAttempts+" budgetRejects="+budgetRejects+" budget="+budget
-        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" framesOverBudget="+budgetBelowBytes+" compacted="+compacted+" compactSavedMB="+(compactSaved>>20);}
+        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" framesOverBudget="+budgetBelowBytes+" compacted="+compacted+" compactSavedMB="+(compactSaved>>20)
+        +" published="+published+" glSkips="+glDrawsSkipped+" glAllowed="+glDrawsAllowed+" capture["+DhLodCapture.stats()+"]";}
     private long lastFrameNs,perfFrames,perfSum,perfMax,perfHitch;
     /** Diagnostics: frame pacing, VRAM heap, terrain size, server tick and Java heap every 5 s. */
     private jdk.jfr.Recording jfr;private long jfrLastDump;

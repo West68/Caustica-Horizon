@@ -672,6 +672,8 @@ public final class CausticaConfig {
             public static final BooleanSetting COLORED_BLOCK_LIGHTS=bool("caustica.rt.coloredBlockLights","visuals.colored-block-lights",false);
             /** Glass reflections: 0 off (no reflection ray), 1 standard, 2 mirror (fully lit reflected scene). */
             public static final IntSetting GLASS_REFLECTION=clampedInt("caustica.rt.glassReflection","visuals.glass-reflection",1,0,2);
+            /** Physical IOR refraction for glass and water; off keeps Fresnel reflections and straight transmission (faster). */
+            public static final BooleanSetting REFRACTION=bool("caustica.rt.refraction","visuals.refraction",true);
             public static final FloatSetting END_LIGHT=clampedFloat("caustica.rt.endLight","visuals.end-light",1.5f,0f,8f);
             public static final BooleanSetting END_NEBULA=bool("caustica.rt.endNebula","visuals.end-nebula",true);
             public static final FloatSetting END_STARS=clampedFloat("caustica.rt.endStars","visuals.end-stars",3f,0f,10f);
@@ -741,6 +743,12 @@ public final class CausticaConfig {
             public static final IntSetting PBR_MAX_SIZE = clampedInt("caustica.rt.pbrMaxSize", "material.pbr-max-size", 0, 0, 4096);
             public static final BooleanSetting SMOOTH_HEIGHT_NORMAL = bool("caustica.rt.smoothHeightNormal", "material.smooth-height-normal", true);
             public static final BooleanSetting SMOOTH_SHADOW = bool("caustica.rt.smoothShadow", "material.smooth-shadow", true);
+            /**
+             * Relief self-shadow of block light (torches, lava, glowstone) through the height map.
+             * Uses the actual outgoing ray / RIS sample direction in world.rgen with grazing-angle clamping
+             * and smooth attenuation so no grid boundaries or dark blotches appear on flat walls.
+             */
+            public static final BooleanSetting BLOCK_LIGHT_RELIEF_SHADOW = bool("caustica.rt.blockLightReliefShadow", "material.block-light-relief-shadow", true);
 
             private Material() {
             }

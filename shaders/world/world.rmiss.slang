@@ -307,6 +307,11 @@ float3 realMoon(float2 local, float phase, bool mapped) {
 
 [shader("miss")]
 void main(inout Payload payload) {
+    if ((payload.flags & PAYLOAD_REFLECTION_GUIDE) != 0u) {
+        payload.hitT = -1.0;
+        payload.flags = 0u;
+        return;
+    }
     ConstPtr<WorldPush> worldPushPtr = ConstPtr<WorldPush>(pc.worldPushAddr);
     endNebulaGain = (lookSwitches(worldPushPtr[0].torchControl.w) & LOOK_SWITCH_NO_END_NEBULA) != 0u ? 0.0 : 1.0;
     float3 dir = normalize(WorldRayDirection());
@@ -348,27 +353,29 @@ void main(inout Payload payload) {
     // line across the sky. Instead, march the ray flattened onto the horizon (same azimuth, y=0) so the
     // gradient continues seamlessly downward, with an exponential falloff so it settles into darkness
     // instead of a uniform bright band.
-    float3 mdir = dir;
-    float downFade = 1.0;
-    if (dir.y < 0.0) {
-        float2 flat2 = float2(dir.x, dir.z);
-        float fl = length(flat2);
-        mdir = fl > 1.0e-4 ? float3(flat2.x / fl, 0.0, flat2.y / fl) : float3(1.0, 0.0, 0.0);
-        downFade = exp(dir.y * 3.0);
-    }
-    float3 col = atmosphere(mdir, sd);
-    // Luminance-preserving vibrance on the in-scatter only (see SKY_SATURATION).
-    float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-    col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
-    float up = clamp(dir.y, 0.0, 1.0);
-    float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
-    col += nightAmbient * (1.0 - day);
-    col *= downFade;
     bool referenceLook=(worldPush.flags & 512u)!=0u;
     float3 referenceAtmosphere=float3(0.0);
+    float3 col;
     if(referenceLook) {
         referenceAtmosphere=itrpReferenceSky(dir,sd,worldPush.cloudWorld.w);
         col=referenceAtmosphere*ITRP_SCENE_SKY_SCALE;
+    } else {
+        float3 mdir = dir;
+        float downFade = 1.0;
+        if (dir.y < 0.0) {
+            float2 flat2 = float2(dir.x, dir.z);
+            float fl = length(flat2);
+            mdir = fl > 1.0e-4 ? float3(flat2.x / fl, 0.0, flat2.y / fl) : float3(1.0, 0.0, 0.0);
+            downFade = exp(dir.y * 3.0);
+        }
+        col = atmosphere(mdir, sd);
+        // Luminance-preserving vibrance on the in-scatter only (see SKY_SATURATION).
+        float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
+        col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
+        float up = clamp(dir.y, 0.0, 1.0);
+        float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
+        col += nightAmbient * (1.0 - day);
+        col *= downFade;
     }
     col += stars(dir, starBrightness, VdotS, worldPush.celestial);
     // Painted night sky (night_sky.slang): Milky Way, nebular colour and meteors, wheeling with the
@@ -443,11 +450,14 @@ void main(inout Payload payload) {
             } else {
                 moonA = realMoon(local, worldPush.moonDir.w, skyReady);
             }
-            if (any(moonA > 0.0)) col += MOON_DISC_RADIANCE * 0.2 * moonT * moonA * night; // lit side stays below clipping so the surface reads
-            // Aureole: forward scattering in the air around the moon, scaled by how much of it is lit.
+            // moonUv now carries the moon tint (rgb) and blood-moon strength (w); (1,1,1,0) normally.
+            float3 moonTint = worldPush.moonUv.rgb;
+            if (any(moonA > 0.0)) col += MOON_DISC_RADIANCE * 0.2 * moonT * moonA * night * moonTint; // lit side stays below clipping so the surface reads
+            // Aureole: forward scattering in the air around the moon, scaled by how much of it is lit; a blood moon glows wider.
             float lit = 1.0 - abs(worldPush.moonDir.w - 4.0) / 4.0;
             float a2 = max(2.0 * (1.0 - dot(dir, worldPush.moonDir.xyz)), 0.0);
-            col += MOON_DISC_RADIANCE * moonT * (0.02 * exp(-a2 / 0.012) + 0.006 * exp(-a2 / 0.10)) * sunGlow * lit * night;
+            col += MOON_DISC_RADIANCE * moonT * (0.02 * exp(-a2 / 0.012) + 0.006 * exp(-a2 / 0.10)) * sunGlow * lit * night
+                 * moonTint * (1.0 + 2.0 * worldPush.moonUv.w);
         }
     }
 

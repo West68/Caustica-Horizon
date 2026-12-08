@@ -22,6 +22,11 @@ public Prim dhPrimitive(DhPackedQuad q){
     return p;
 }
 
+// Texture coordinates of a DH face from the fractional object-space hit, per face direction d.
+public float2 dhFaceUv(uint d,float3 p){
+    return d==0u?float2(p.x,1-p.z):d==1u?p.xz:d==2u?float2(1-p.x,1-p.y):d==3u?float2(p.x,1-p.y):d==4u?float2(p.z,1-p.y):float2(1-p.z,1-p.y);
+}
+
 // True when a DH LOD hit lies inside a section the fine RT terrain already publishes (that section's real
 // blocks own the space). coverage = the frame's packed coverage grid, 0 = none.
 public bool dhCovered(uint64_t coverage, float3 worldHit, float3 normal) {

@@ -76,7 +76,9 @@ public final class CausticaClient implements ClientModInitializer {
 		try { Class.forName("dev.comfyfluffy.caustica.client.PerfAutoBench").getMethod("init").invoke(null); } catch (ReflectiveOperationException ignored) {} // bench jars only
 		if (dev.comfyfluffy.caustica.CausticaBuild.RELEASE) {
 			// Release: developer diagnostics stay off even if an older config switched them on.
-			dev.comfyfluffy.caustica.CausticaConfig.Rt.Composite.DEBUG_VIEW.set(0);
+			// View 34 only marks broken pixels on the normal picture; a player may be asked to switch it on.
+			if (dev.comfyfluffy.caustica.CausticaConfig.Rt.Composite.DEBUG_VIEW.value() != 34)
+				dev.comfyfluffy.caustica.CausticaConfig.Rt.Composite.DEBUG_VIEW.set(0);
 			dev.comfyfluffy.caustica.CausticaConfig.Rt.FrameStats.ENABLED.set(false);
 			dev.comfyfluffy.caustica.CausticaConfig.Rt.Diagnostics.GPU_TIMINGS.set(false);
 			dev.comfyfluffy.caustica.CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.set(true);

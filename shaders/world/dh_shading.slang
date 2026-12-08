@@ -18,6 +18,7 @@ void shadeDh(inout Payload payload,EntityGeom g,Prim pr){
             if(!water && pr.aux1!=0u && g.reserved.x!=0u) {
                 Sampler2D atlas=entityAlbedoTex[NonUniformResourceIndex(g.reserved.x)];
                 float3 p=frac(ObjectRayOrigin()+ObjectRayDirection()*RayTCurrent());
+                // Same mapping as dh_geometry.dhFaceUv (the intersection shader's cutout test).
                 float2 faceUv=pr.aux0==0u?float2(p.x,1-p.z):pr.aux0==1u?p.xz:
                     pr.aux0==2u?float2(1-p.x,1-p.y):pr.aux0==3u?float2(p.x,1-p.y):
                     pr.aux0==4u?float2(p.z,1-p.y):float2(1-p.z,1-p.y);

@@ -24,7 +24,11 @@ public float2 rainRippleGradient(float2 p,float time,float rain,float animation,
         // Each impact has a stable random centre for its lifetime; the next one lands elsewhere.
         // A compact support keeps the same nine cells and their work at every density setting.
         float2 center=id+float2(envHash(float3(id,2+cycle)),envHash(float3(id,5+cycle)));
-        float2 r=q-center;float dist=length(r);float ring=dist-age*.7;
+        float2 r=q-center;
+        float dist2=dot(r,r);
+        if(dist2>=1.0) continue;
+        float dist=sqrt(dist2);float ring=dist-age*.7;
+        if(abs(ring)>0.55) continue;
         float envelope=exp(-ring*ring*24.0)*(1.0-age)*(1.0-age)*smoothstep(.02,.12,age);
         float waveNumber=22.0*frequency;
         float wave=sin(ring*waveNumber),slope=cos(ring*waveNumber);

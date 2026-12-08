@@ -33,6 +33,8 @@ public final class DhLodMaterials {
     private Object registry;
     private Map<?, ?> setIds;
     private Method faceTileIds, wrappedState;
+    /** DH 3.4+: the tile array inside the render set {@link #faceTileIds} returns; null on older DH. */
+    private Field renderSetTiles;
     private final java.util.BitSet mappedSets = new java.util.BitSet();
     private int lastRegistered = -1;
     private long materialEpoch = -1;
@@ -58,12 +60,22 @@ public final class DhLodMaterials {
 
     private void update() throws ReflectiveOperationException {
         if (registry == null) {
-            Class<?> c = Class.forName("com.seibel.distanthorizons.core.dataObjects.render.textures.BlockTextureRegistry");
-            registry = c.getField("INSTANCE").get(null);
+            String pkg = "com.seibel.distanthorizons.core.dataObjects.render.textures.";
+            Class<?> c;
+            try {
+                c = Class.forName(pkg + "BlockTextureRegistry");
+                faceTileIds = c.getMethod("getFaceTileIds", int.class);
+                renderSetTiles = null;
+            } catch (ClassNotFoundException dh34) {
+                // DH 3.4 renamed the registry; a set id now resolves to a render set holding the face tiles.
+                c = Class.forName(pkg + "BlockRenderRegistry");
+                faceTileIds = c.getMethod("getRenderSet", int.class);
+                renderSetTiles = faceTileIds.getReturnType().getField("faceTileIds");
+            }
             Field f = c.getDeclaredField("setIdByBlockStateWrapper");
             f.setAccessible(true);
+            registry = c.getField("INSTANCE").get(null);
             setIds = (Map<?, ?>) f.get(registry);
-            faceTileIds = c.getMethod("getFaceTileIds", int.class);
             wrappedState = Class.forName("com.seibel.distanthorizons.common.wrappers.block.BlockStateWrapper")
                     .getMethod("getWrappedMcObject");
         }
@@ -100,7 +112,9 @@ public final class DhLodMaterials {
                         | Math.round(Math.clamp(desc.roughness(), 0f, 1f) * 255f)
                         | Math.round(Math.clamp(desc.metalness(), 0f, 1f) * 255f) << 8
                         | Math.clamp(state.getLightEmission(), 0, 15) << 16;
-                if (!(faceTileIds.invoke(registry, setId) instanceof short[] tiles)) continue;
+                Object found = faceTileIds.invoke(registry, setId);
+                if (renderSetTiles != null && found != null) found = renderSetTiles.get(found);
+                if (!(found instanceof short[] tiles)) continue;
                 for (short tile : tiles) {
                     int t = tile & 0xffff;
                     // Shared tiles (identical ratio pixels) keep the first block that claimed them.

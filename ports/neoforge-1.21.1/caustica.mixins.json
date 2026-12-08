@@ -6,6 +6,7 @@
     "AbstractTextureAccessor",
     "ClientLevelAccessor",
     "DhLodRenderSectionMixin",
+    "DhBlockModelMixin",
     "LevelRendererAccessor",
     "LevelRendererMixin",
     "MinecraftReloadMixin",

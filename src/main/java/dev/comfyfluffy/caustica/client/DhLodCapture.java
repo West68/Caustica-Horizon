@@ -72,10 +72,15 @@ public final class DhLodCapture {
         }
         try {
             Object[] opaque=(Object[])r.opaque.get(builder),transparent=(Object[])r.transparent.get(builder);
-            var quads = new DhPackedSourceQuads.Builder(quadCapacity(opaque)+quadCapacity(transparent));
+            Object[] models=r.modelLists==null?null:new Object[r.modelLists.length];
+            int modelCount=0;
+            if(models!=null)for(int i=0;i<models.length;i++){models[i]=r.modelLists[i].get(builder);if(models[i] instanceof List<?> l)modelCount+=l.size();}
+            var quads = new DhPackedSourceQuads.Builder(quadCapacity(opaque)+quadCapacity(transparent)+modelCount);
             int water = 0;
             water += copy(r, opaque, false, quads);
             water += copy(r, transparent, true, quads);
+            // DH 3.4 block models: opaque (with and without SSAO) and transparent faces of non-full blocks.
+            if(models!=null)for(int i=0;i<models.length;i++)if(models[i] instanceof List<?> l)water+=copyModels(r,l,r.modelTransparent[i],quads);
             // An empty finished child is ready coverage, not an unfinished/missing child.
             // Dropping it prevents a cached parent from ever handing off to its fine siblings.
             if (quads.size()==0) EMPTY_CAPTURES.incrementAndGet();
@@ -141,6 +146,58 @@ public final class DhLodCapture {
         return water;
     }
 
+    /**
+     * DH 3.4 model faces are free quads (corner positions in 1/256 block). The tracer intersects axis-aligned
+     * rectangles, so each face becomes the rectangle of its bounds on its dominant plane: element faces of slabs,
+     * stairs, fences and panes stay exact; the diagonal planes of a cross model (flowers, grass) are stood on the
+     * two block axes, a '+' instead of an 'X'. Transparent texels cut the face out, as DH's own shader does.
+     */
+    private static int copyModels(Refs r,List<?> list,boolean transparent,DhPackedSourceQuads.Builder out){
+        int water=0;
+        float[] c=new float[12];
+        for(Object raw:list){
+            if(raw==null)continue;
+            try{
+                Object model=r.modelQuad.get(raw);
+                if(model==null)continue;
+                int[] corners=(int[])r.cornerPositions.get(model);
+                if(corners==null||corners.length<12)continue;
+                float bx=r.x.getShort(raw),by=r.y.getShort(raw),bz=r.z.getShort(raw);
+                int ox=r.offset[0].getInt(raw),oy=r.offset[1].getInt(raw),oz=r.offset[2].getInt(raw);
+                float[] lo={Float.MAX_VALUE,Float.MAX_VALUE,Float.MAX_VALUE},hi={-Float.MAX_VALUE,-Float.MAX_VALUE,-Float.MAX_VALUE};
+                for(int j=0;j<4;j++){
+                    c[j*3]=bx+(corners[j*3]+ox)/256f;c[j*3+1]=by+(corners[j*3+1]+oy)/256f;c[j*3+2]=bz+(corners[j*3+2]+oz)/256f;
+                    for(int k=0;k<3;k++){lo[k]=Math.min(lo[k],c[j*3+k]);hi[k]=Math.max(hi[k],c[j*3+k]);}
+                }
+                // Normal from the diagonals (robust for any winding), only its axis is used.
+                float ax=c[6]-c[0],ay=c[7]-c[1],az=c[8]-c[2],bxd=c[9]-c[3],byd=c[10]-c[4],bzd=c[11]-c[5];
+                float nx=Math.abs(ay*bzd-az*byd),ny=Math.abs(az*bxd-ax*bzd),nz=Math.abs(ax*byd-ay*bxd);
+                float sx=(ay*bzd-az*byd)*(ax*byd-ay*bxd);
+                int axis;
+                if(ny>=nx&&ny>=nz)axis=1;
+                else if(Math.abs(nx-nz)<=1e-3f*Math.max(nx,nz))axis=sx>0?0:2; // 45 degrees: one of each cross pair per axis
+                else axis=nx>nz?0:2;
+                if(nx+ny+nz<1e-9f)continue; // degenerate
+                int shade=r.faceIndex.getInt(r.direction.get(raw));
+                int shadeAxis=shade<2?1:shade<4?2:0;
+                int d=shadeAxis==axis?shade:axis==1?1:axis==2?3:5;
+                float plane=(lo[axis]+hi[axis])*.5f;
+                float x=axis==0?plane:lo[0],y=axis==1?plane:lo[1],z=axis==2?plane:lo[2];
+                float u,v;
+                if(axis==1){u=hi[0]-lo[0];v=hi[2]-lo[2];}else if(axis==2){u=hi[0]-lo[0];v=hi[1]-lo[1];}else{u=hi[2]-lo[2];v=hi[1]-lo[1];}
+                if(u<=0||v<=0)continue;
+                byte material=r.material.getByte(raw);
+                boolean wet=transparent&&isWater(r,material);
+                if(wet)water++;
+                out.addModel(x,y,z,u,v,r.color.getInt(raw),r.textureTileId.getShort(raw),material,r.skyLight.getByte(raw),r.blockLight.getByte(raw),
+                        d,transparent,wet,r.vegetation[Byte.toUnsignedInt(material)],!wet);
+            }catch(Throwable unreadable){
+                throw new IllegalStateException("DH model snapshot is incomplete",unreadable);
+            }
+        }
+        return water;
+    }
+
     /** DH block material class for RT shading: 0 plain, 1 light source (lamps, lava), 2 metal. */
     private static final byte[] MATERIAL_CLASS = new byte[256];
     public static int materialClass(int material) { return MATERIAL_CLASS[material & 255]; }
@@ -174,6 +231,13 @@ public final class DhLodCapture {
             if (REFLECTION_FAILURES.incrementAndGet() == 1) CausticaMod.LOGGER.error("DH LOD capture ABI resolution failed; keeping near-field RT active", unavailable);
             return null;
         }
+    }
+
+    /** Whether DH 3.4 block-model faces are read into the snapshots (false: keep DH on column shapes). */
+    public static boolean modelsCaptured() {
+        Refs r=refs; // asked per LOD column on DH's worker threads: no lock once resolved
+        if(r==null)r=refs();
+        return r!=null && r.modelLists!=null;
     }
 
     /** A section is closing; drop its snapshot so unloads do not accumulate. */
@@ -277,6 +341,8 @@ public final class DhLodCapture {
         final Field x, y, z, widthEastWest, widthNorthSouth, color, textureTileId, material, skyLight,
                 blockLight, direction;
         final Method getDetailLevel, getMinBlockX, getMinBlockZ, fromIndex;
+        /** DH 3.4+ block-model lists and fields; null on older DH. */
+        final Field[] modelLists;final boolean[] modelTransparent;final Field modelQuad,cornerPositions;final Field[] offset;
 
         Refs() throws ReflectiveOperationException {
             quad = Class.forName(
@@ -301,6 +367,16 @@ public final class DhLodCapture {
             skyLight = field("skyLight");
             blockLight = field("blockLight");
             direction = field("direction");
+            Field[] lists=null;boolean[] lt=null;Field mq=null,cp=null;Field[] off=null;
+            try{
+                String[] names={"opaqueModelQuads","modelQuadsWithoutSsao","transparentModelQuads"};
+                lists=new Field[names.length];lt=new boolean[]{false,false,true};
+                for(int i=0;i<names.length;i++){lists[i]=builder.getDeclaredField(names[i]);lists[i].setAccessible(true);}
+                mq=field("modelQuad");
+                off=new Field[]{field("modelOffsetX256"),field("modelOffsetY256"),field("modelOffsetZ256")};
+                cp=mq.getType().getField("cornerPositions");cp.setAccessible(true);
+            }catch(NoSuchFieldException olderDh){lists=null;lt=null;mq=cp=null;off=null;}
+            modelLists=lists;modelTransparent=lt;modelQuad=mq;cornerPositions=cp;offset=off;
             Class<?> sectionPos = Class.forName("com.seibel.distanthorizons.core.pos.DhSectionPos");
             getDetailLevel = sectionPos.getMethod("getDetailLevel", long.class);
             getMinBlockX = sectionPos.getMethod("getMinCornerBlockX", long.class);

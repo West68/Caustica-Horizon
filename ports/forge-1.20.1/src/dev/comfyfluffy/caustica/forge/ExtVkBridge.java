@@ -92,6 +92,7 @@ final class ExtVkBridge {
             WorldOverlays.frameStart();
             GlFallback.frameStart();
             DirectDraws.frameStart();
+            EndOfDaysCompat.frame();
             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.clear();
             FullRenderer.frameStart();
         } else {

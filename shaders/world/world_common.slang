@@ -53,7 +53,7 @@ public struct WorldPush {
     public float4   moonDir;          // xyz moon direction, w moonPhase (0 full .. 4 new)
     public float4   celestial;        // xyz celestial rotation axis, w star angle (rad)
     public float4   sunUv;            // vanilla sun sprite atlas rect (u0,v0,u1,v1)
-    public float4   moonUv;           // vanilla current-moon-phase sprite atlas rect
+    public float4   moonUv;           // moon tint (rgb) and blood-moon strength (w); was the vanilla moon sprite rect
     public float4   waterParams;      // xyz camera-biome water tint, w wave time (s)
     public float4   waterAnchor;      // xy world-stable wave anchor; z packed half2 ripple speed/frequency, w density
     public float4x4 curViewProj;      // forward camera-relative view-projection
@@ -120,6 +120,8 @@ public static const uint FRAME_FLAG_DISABLE_ORE_EMISSION = 65536u;
 public static const uint FRAME_FLAG_COLORED_BLOCK_LIGHTS = 1u << 23;
 // Frame flag bits 24-25: glass reflections, 0 off / 1 standard / 2 mirror.
 public static const uint FRAME_GLASS_REFLECTION_SHIFT = 24u;
+// Frame flag bit 26: disable physical IOR refraction for glass and water (keep Fresnel reflections + straight transmission).
+public static const uint FRAME_FLAG_NO_REFRACTION = 1u << 26;
 // Two bits inside the authored emission strength field: only valid without OVERRIDE_EMISSION.
 public static const uint MATERIAL_COLORED_LIGHT_SHIFT = 13u;
 public static const uint MATERIAL_FEATURE_SNOW = 32768u;
@@ -193,6 +195,9 @@ public static const uint SSS_QUERY_MARK = 0x55C0FFEEu;
 // Flat block glass (including block-item geometry) supplies RR guides from the optical continuation.
 // The legacy name describes the slab model, not whether its entity has a motion vector.
 public static const uint PAYLOAD_STATIC_GLASS = 0x40000000u;
+// Opaque-hit alias of the same bit: preserve cutout alpha-testing on indirect continuation rays
+// (e.g. item frames holding 2D cutout items) without triggering armorSkinLit's sun-ray offset.
+public static const uint PAYLOAD_PRESERVE_CUTOUTS = 0x40000000u;
 // Trace-input alias of the same bit: the radiance ray travels inside water. Closest hit reads it on entry,
 // before it replaces flags; a submerged floor must not take rain wetness through the water above it.
 public static const uint PAYLOAD_SUBMERGED_TRACE = 0x40000000u;

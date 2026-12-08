@@ -522,6 +522,7 @@
   "caustica.options.rt.debugView.31": "Diagnostic: relief factor on emitter light (white lit, black blocked)",
   "caustica.options.rt.debugView.32": "Diagnostic: source of bounced light (red unguided emitter hit, green guided emitter hit, blue other)",
   "caustica.options.rt.debugView.33": "Comparison: uncapped unguided emitter hits (old look)",
+  "caustica.options.rt.debugView.34": "Check: broken (NaN) pixels shown magenta",
   "caustica.enhanced.underwaterFog": "Underwater Fog",
   "caustica.enhanced.underwaterFog.0": "Traced Light Shafts",
   "caustica.enhanced.underwaterFog.1": "Simple (Faster)",
@@ -533,5 +534,7 @@
   "caustica.enhanced.glassReflection.0": "Off (Faster)",
   "caustica.enhanced.glassReflection.1": "Standard",
   "caustica.enhanced.glassReflection.2": "Mirror (High-End)",
-  "caustica.enhanced.glassReflection.tooltip": "Off: glass traces no reflections; faster.\nStandard: reflects the sky and, at an angle, sunlit and glowing objects.\nMirror: reflects the whole scene, including objects in shadow or lit by held light, with a faint reflection even head-on. Traces several extra rays per glass pixel, so it costs FPS.\nAlso applies to ice, slime and other see-through blocks."
+  "caustica.enhanced.glassReflection.tooltip": "Off: glass traces no reflections; faster.\nStandard: reflects the sky and, at an angle, sunlit and glowing objects.\nMirror: reflects the whole scene, including objects in shadow or lit by held light, with a faint reflection even head-on. Traces several extra rays per glass pixel, so it costs FPS.\nAlso applies to ice, slime and other see-through blocks.",
+  "caustica.enhanced.refraction": "Glass & Water Refraction",
+  "caustica.enhanced.refraction.tooltip": "On: glass and water bend rays by physical IOR with underwater caustics and internal reflection.\nOff (Faster, ITRP-style): keeps crisp surface Fresnel reflections, clean straight transmission, and shallow water absorption/tint while skipping IOR ray bending, internal reflection loops, and extra refraction guide traces."
 }

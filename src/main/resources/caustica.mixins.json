@@ -53,6 +53,7 @@
     "DhPostProcessingMixin",
     "DhTerrainJitterMixin",
     "DhCloudMixin",
+    "DhBlockModelMixin",
     "DhLodRenderSectionMixin",
     "LitematicaDrawMixin",
     "LitematicaOverlayMixin",

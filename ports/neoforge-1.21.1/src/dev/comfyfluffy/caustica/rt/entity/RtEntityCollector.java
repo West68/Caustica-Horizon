@@ -374,6 +374,13 @@ public final class RtEntityCollector implements MultiBufferSource {
                 }
                 return;
             }
+            if (finite(4) && (color[1] != color[0] || color[2] != color[0] || color[3] != color[0])) {
+                // A colour gradient (the dragon's death rays: white middle, clear purple rim): a direct quad keeps
+                // one colour, the first corner's, and drops the face when that corner is clear.
+                triangle(0, 1, 2);
+                triangle(0, 2, 3);
+                return;
+            }
             if (finite(4) && color[0] >>> 24 != 0) {
                 select();
                 capture.addDirectQuad(x, y, z, u, v, normal[0], normal[1], normal[2], color[0]);

@@ -96,6 +96,9 @@ public final class RtComposite {
     private static final long ANIMATION_START_NANOS=System.nanoTime();
     /** Seconds the shaders animate by (water, clouds, stars, meteors); the cinematic capture pins it per output frame. */
     public static volatile double animationOverride=Double.NaN;
+    /** Blood moon strength 0..1 wanted by a compatibility hook (the Forge port's End of Days support); 0 = off. */
+    public static volatile float bloodMoon;
+    private float bloodMoonShown;
     private static double animationSeconds() {
         double o=animationOverride;
         return Double.isNaN(o)?(System.nanoTime()-ANIMATION_START_NANOS)/1.0e9:o;
@@ -1082,6 +1085,8 @@ public final class RtComposite {
             // Material parallax depth in bits 5-6 (0 off / 1 parallax / 2 smooth); the closest-hit material
             // evaluation reads it from there, so the push-constant layout stays untouched.
             flags |= parallaxDepth() << 5;
+            // Block light keeps its real shadow ray only while material.block-light-relief-shadow is off.
+            if (!CausticaConfig.Rt.Material.BLOCK_LIGHT_RELIEF_SHADOW.value()) flags |= 1 << 28;
         flags |= CausticaConfig.Rt.Clouds.MODE.value() << 7; // ITRP clouds: 0 off, 1 perf, 2 fidelity
 
             // W1/W2 water parameters: camera-biome tint plus wrapped animation time. Per-water-body tint
@@ -1121,6 +1126,7 @@ public final class RtComposite {
             if (!CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value()) flags |= 1 << 21; // world.rahit: A/B off
             if (CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS.value()) flags |= 1 << 23; // world.rchit: redstone/emerald/lapis blocks emit
             flags |= CausticaConfig.Rt.Visuals.GLASS_REFLECTION.value() << 24; // world.rgen, bits 24-25: 0 off, 1 standard, 2 mirror
+            if (!CausticaConfig.Rt.Visuals.REFRACTION.value()) flags |= 1 << 26; // world.rgen: disable glass/water IOR refraction
             if (CausticaConfig.Rt.Visuals.UNDERWATER_FOG.value() == 1) flags |= 1 << 22; // world.rgen: simple underwater fog
             // Block-breaking overlay: resolves each destroy-stage RenderType's texture into the
             // SAME bindless entity-texture array (destroy_stage_N.png is a standalone Sampler0 texture,
@@ -1613,6 +1619,15 @@ public final class RtComposite {
             lightRadius=moon?CausticaConfig.Rt.Composite.MOON_ANGULAR_RADIUS.value():CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS.value();
         }
         CelestialUv uv = celestialUv(moonPhase);
+        // Blood moon (0..1, set by a loader-side compatibility hook such as End of Days): eased over about a
+        // second, it reddens the moon's disc and halo (moonUv carries the tint; the shaders no longer sample
+        // the vanilla moon sprite) and the moonlight. 0 everywhere else: the picture is unchanged.
+        bloodMoonShown += Math.max(-0.02f, Math.min(0.02f, bloodMoon - bloodMoonShown));
+        float blood = bloodMoonShown;
+        if (blood > 0f && (CausticaConfig.Rt.Look.ITRP.value() ? sunY <= 0f : sunY <= -0.05f)) {
+            rr *= 1f + 0.5f * blood; rg *= 1f - 0.72f * blood; rb *= 1f - 0.78f * blood;
+        }
+        Float4 moonTint = new Float4(1f + 0.3f * blood, 1f - 0.82f * blood, 1f - 0.86f * blood, blood);
         return new SkyPush(
                 new Float4(sunX, sunY, sunZ, dayFactor),
                 new Float4(lx, ly, lz, lightRadius),
@@ -1622,7 +1637,7 @@ public final class RtComposite {
                         * (0.2f + 0.8f * (1f - Math.abs(moonPhase - 4f) / 4f)),
                         celestialAxisY(), celestialAxisZ(), starAngle),
                 uv.sun(),
-                uv.moon());
+                moonTint);
     }
 
     /**

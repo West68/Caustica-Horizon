@@ -17,7 +17,9 @@ EXCLUDED = re.compile(
 EXTRA = ["CausticaConfig.java", "client/CausticaJitter.java",
          # Distant Horizons LODs (DH 3.3 has the same core classes in every game version)
          "client/DhLodCapture.java", "client/DhPackedSourceQuads.java", "client/DhSnapshotStore.java",
-         "client/DhWorldNamespaces.java", "mixin/DhLodRenderSectionMixin.java"]
+         "client/DhWorldNamespaces.java", "mixin/DhLodRenderSectionMixin.java",
+         # DH 3.4 block models: column shapes only if their faces cannot be captured
+         "mixin/DhBlockModelMixin.java"]
 
 # (qualified old name, qualified new name); a changed simple name is replaced as a whole word.
 CLASSES = [
@@ -536,6 +538,14 @@ def entities(p):
                 dispatcher.render(entity, 0.0, 0.0, 0.0, net.minecraft.util.Mth.lerp(time, entity.yRotO, entity.getYRot()),
                         time, entityPoseStack, collector, dispatcher.getPackedLightCoords(entity, time));
                 collector.end();
+                if (entity instanceof net.minecraft.world.entity.LivingEntity) {
+                    // As in 26.2 (RtEntityCollector): mobs wear coplanar shells (a villager's hat and jacket, armour);
+                    // indirect and light rays must alpha-test them and start outside, or the empty hat texels black
+                    // the whole head out.
+                    for (int p = 0; p < capture.prim.size(); p += 12) {
+                        capture.prim.set(p + 9, Float.intBitsToFloat(Float.floatToRawIntBits(capture.prim.getFloat(p + 9)) | 4096));
+                    }
+                }
             } catch (Exception e) {
                 // One broken renderer, often of another mod, must not end ray tracing.
                 brokenRenderers.add(entity.getType());
@@ -603,7 +613,7 @@ def entities(p):
             beNote(be, "drawn, but nothing was captured (its render types or textures are not supported)");
             return;
         }
-        if (beModded(be)) beNote(be, "captured, " + capture.verts.size() / 3 + " vertices" + beBounds());
+        if (beModded(be) || be instanceof net.minecraft.world.level.block.entity.TheEndPortalBlockEntity) beNote(be, "captured, " + capture.verts.size() / 3 + " vertices" + beBounds());
         long key = be.getBlockPos().asLong();""")
     # Night ghosts behind mod block entities: a mesh whose vertices come in a different order each frame gives
     # garbage per-vertex motion (RR then smears copies). A block entity part never moves half a block in a frame.
@@ -641,7 +651,7 @@ def entities(p):
     /** Once per mod block entity type and outcome, so a missing mod block can be explained from the log. */
     private static void beNote(BlockEntity be, String what) {
         var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
-        if (beModded(be) && BE_NOTES.add(id + " " + what.split(",")[0])) {
+        if ((beModded(be) || be instanceof net.minecraft.world.level.block.entity.TheEndPortalBlockEntity) && BE_NOTES.add(id + " " + what.split(",")[0])) {
             dev.comfyfluffy.caustica.CausticaMod.LOGGER.info("[Caustica RT] block entity {}: {}", id, what);
         }
     }

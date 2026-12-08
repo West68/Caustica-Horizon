@@ -154,6 +154,7 @@ public final class RtVideoOptions {
                     row(scalar("reliefShadow", CausticaConfig.Rt.Visuals.RELIEF_SHADOW, 0f, 1f), CausticaConfig.Rt.Visuals.RELIEF_SHADOW)),
                 section("surface",
                     row(glassReflection(), CausticaConfig.Rt.Visuals.GLASS_REFLECTION),
+                    row(toggle("caustica.enhanced.refraction", CausticaConfig.Rt.Visuals.REFRACTION), CausticaConfig.Rt.Visuals.REFRACTION),
                     row(scalar("specular", CausticaConfig.Rt.Visuals.SPECULAR, 0f, 1f), CausticaConfig.Rt.Visuals.SPECULAR),
                     row(scalar("normalStrength", CausticaConfig.Rt.Visuals.NORMAL, 0f, 2f), CausticaConfig.Rt.Visuals.NORMAL),
                     row(scalar("zeroF0Fallback", CausticaConfig.Rt.Visuals.ZERO_F0_FALLBACK, 0f, .08f), CausticaConfig.Rt.Visuals.ZERO_F0_FALLBACK),
@@ -735,8 +736,8 @@ public final class RtVideoOptions {
             // CycleButton (used for Enum values) already prepends "caption: " itself (DisplayState.
             // NAME_AND_VALUE), so this must return only the value's text, not caption + value again.
             (caption, value) -> Component.translatable("caustica.options.rt.debugView." + value),
-            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33), Codec.INT),
-            Math.clamp(setting.value(), 0, 33),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34), Codec.INT),
+            Math.clamp(setting.value(), 0, 34),
             setting::set);
     }
 

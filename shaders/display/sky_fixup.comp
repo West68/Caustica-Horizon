@@ -46,6 +46,13 @@ void main() {
         if(debug)imageStore(rrImage,p,vec4(vec3(grey),rr.a));
         return;
     }
+    // Only a pixel that is sky itself is clamped. A surface pixel at the edge (a lit roof against the night sky)
+    // has a one-sample, mostly black raw neighbourhood: clamping RR's clean colour into it blacked the edge out
+    // in flickering dots.
+    if(imageLoad(guideImage,clamp(c,ivec2(0),rs-1)).a>=0.0){
+        if(debug)imageStore(rrImage,p,vec4(vec3(grey),rr.a));
+        return;
+    }
     vec3 col;
     float replaced=0.0,ghost=0.0;
     float loL=lum(lo),hiL=lum(hi);

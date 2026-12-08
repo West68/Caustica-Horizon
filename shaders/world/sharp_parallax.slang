@@ -42,17 +42,17 @@ SharpHeightHit traceSharpHeight(MaterialHeader h,float2 start,float2 rayUv,float
 // Both parallax modes shadow the height field they actually intersect. Sharp mode must not
 // shadow a smoothed field: narrow steps and walls belong to the piecewise-constant texels.
 float reliefHeightVisibility(MaterialHeader h, HeightHit hit, float2 size, float2 lightUv,
-        uint steps, uint mode) {
+        uint steps, uint mode, float maxSteps = 16.0) {
     // Four fixed samples skipped narrow height ridges on high-resolution packs. Follow the
     // projected texel span with a bounded texture-only search; never add hardware rays.
     float2 travel=abs(lightUv)*hit.depth*size;
-    steps=max(steps,uint(min(16.0,ceil(max(travel.x,travel.y)))));
+    steps=max(steps,uint(min(maxSteps,ceil(max(travel.x,travel.y)))));
     if (mode != 1u) return heightVisibility(h, hit, size, lightUv, steps);
     float visible=1.0;
     for (uint i=1u; i<=steps; i++) {
         float rise=hit.depth*float(i)/float(steps);
         float obstacle=sharpHeight(h,size,int2(floor(frac(hit.uv+lightUv*rise)*size)));
-        visible=min(visible,saturate((1.0-hit.depth+rise-obstacle)*100.0+0.5));
+        visible=min(visible,saturate((1.0-hit.depth+rise+0.008-obstacle)*100.0+0.5));
         if (visible<0.003) break;
     }
     return visible;

@@ -95,8 +95,9 @@ sources, done, seen = list(records), set(), set()
 for base, f in inputs + own:
     name = f.relative_to(base / PACKAGE).as_posix()
     text = f.read_text(encoding="utf-8")
-    if name not in ("legacy/VertexOutput.java", "legacy/Java17.java", "mixin/ParticleGlSkipMixin.java", "mixin/GlTerrainSkipMixin.java",
-                    "mixin/AnimUploadMixin.java", "mixin/AnimTickMixin.java"):  # game types as they are
+    if name not in ("legacy/VertexOutput.java", "legacy/Java17.java", "mixin/ParticleGlSkipMixin.java", "mixin/GlTerrainSkipMixin.java", "mixin/DhGlTerrainSkipMixin.java",
+                    "mixin/AnimUploadMixin.java", "mixin/AnimTickMixin.java",
+                    "mixin/PhysicsModUploadMixin.java", "mixin/PhysicsModRenderMixin.java"):  # game types as they are
         text = forge1201.convert(name, text, names, transform.Port, done)
     if name.startswith("neoforge/"):
         name = "forge/" + name[len("neoforge/"):]
@@ -209,8 +210,10 @@ with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as z:
     mixins["client"] += ["TextureAtlasAccessor", "RenderBuffersMixin", "WindowAccessor", "PresentWindowMixin", "PresentSwapMixin",
                          "PresentTargetMixin", "PresentLoopMixin",
                          # second compatibility layer (forge/DirectDraws)
-                         "BufferUploaderMixin", "BufferSourceFlushMixin", "VertexBufferDrawMixin", "ParticleGlSkipMixin", "GlTerrainSkipMixin",
-                         "AnimUploadMixin", "AnimTickMixin"]
+                         "BufferUploaderMixin", "BufferSourceFlushMixin", "VertexBufferDrawMixin", "ParticleGlSkipMixin", "GlTerrainSkipMixin", "DhGlTerrainSkipMixin",
+                         "AnimUploadMixin", "AnimTickMixin",
+                         # Physics Mod pieces (forge/PhysicsModCompat)
+                         "PhysicsModUploadMixin", "PhysicsModRenderMixin"]
     mixins["plugin"] = "dev.comfyfluffy.caustica.forge.PresentMixinPlugin"
     z.writestr("caustica.mixins.json", json.dumps(mixins, indent=2))
     z.write(ROOT.parent / "LICENSE-VMA.txt", "META-INF/LICENSE-VMA.txt")

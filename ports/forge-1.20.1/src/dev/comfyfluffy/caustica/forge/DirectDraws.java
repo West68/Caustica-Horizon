@@ -296,6 +296,80 @@ public final class DirectDraws {
         quads += faces;
     }
 
+    /**
+     * Triangles a mod draws from its own vertex buffers, handed over by a compatibility hook (PhysicsModCompat) with
+     * the model-view matrix the mod draws them with. v: x y z u v rgba(bits) per vertex, three per triangle; the
+     * colour is tinted by r g b. Kept and replayed like the draws read above; normals come from the triangles.
+     */
+    public static void external(Matrix4fc pose, float[] v, int vertices, int textureId, float r, float g, float b) {
+        if (!enabled || broken || !ExtVkBridge.tracing() || !RenderSystem.isOnRenderThread()) {
+            return;
+        }
+        try {
+            int faces = vertices / 3;
+            if (faces == 0 || quads + faces > MAX_QUADS) {
+                droppedDraws++;
+                return;
+            }
+            ResourceLocation texture = texture(textureId);
+            ensure((quads + faces) * 4 * FLOATS);
+            int w = quads * 4 * FLOATS;
+            for (int f = 0; f < faces; f++) {
+                int base = w;
+                for (int c = 0; c < 3; c++) {
+                    int at = (f * 3 + c) * PhysicsModCompat.FLOATS;
+                    P.set(v[at], v[at + 1], v[at + 2], 1f);
+                    pose.transform(P);
+                    if (!Float.isFinite(P.x) || !Float.isFinite(P.y) || !Float.isFinite(P.z)
+                            || Math.abs(P.x) > MAX_DISTANCE || Math.abs(P.y) > MAX_DISTANCE || Math.abs(P.z) > MAX_DISTANCE) {
+                        droppedDraws++;
+                        return;
+                    }
+                    int rgba = Float.floatToRawIntBits(v[at + 5]);
+                    int tinted = Math.round((rgba & 255) * r) | Math.round((rgba >>> 8 & 255) * g) << 8
+                            | Math.round((rgba >>> 16 & 255) * b) << 16 | rgba & 0xff000000;
+                    data[w] = P.x;
+                    data[w + 1] = P.y;
+                    data[w + 2] = P.z;
+                    data[w + 3] = v[at + 3];
+                    data[w + 4] = v[at + 4];
+                    data[w + 8] = Float.intBitsToFloat(tinted);
+                    w += FLOATS;
+                }
+                System.arraycopy(data, w - FLOATS, data, w, FLOATS); // fourth corner = third: a triangle as a quad
+                w += FLOATS;
+                float ax = data[base + FLOATS] - data[base], ay = data[base + FLOATS + 1] - data[base + 1], az = data[base + FLOATS + 2] - data[base + 2];
+                float bx = data[base + 2 * FLOATS] - data[base], by = data[base + 2 * FLOATS + 1] - data[base + 1], bz = data[base + 2 * FLOATS + 2] - data[base + 2];
+                N.set(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+                if (N.lengthSquared() > 1e-12f) {
+                    N.normalize();
+                } else {
+                    N.set(0f, 1f, 0f);
+                }
+                for (int c = 0; c < 4; c++) {
+                    data[base + c * FLOATS + 5] = N.x;
+                    data[base + c * FLOATS + 6] = N.y;
+                    data[base + c * FLOATS + 7] = N.z;
+                }
+            }
+            draws++;
+            capturedQuads += faces;
+            note("own vertex buffer, traced through a compatibility hook", faces, texture);
+            if (batchCount == batches.size()) {
+                batches.add(new Batch());
+            }
+            Batch batch = batches.get(batchCount++);
+            batch.type = RenderType.entityCutoutNoCull(texture == null ? WHITE : texture);
+            batch.emissive = false;
+            batch.first = quads;
+            batch.count = faces;
+            quads += faces;
+        } catch (Throwable t) {
+            broken = true;
+            LOGGER.warn("[Caustica RT] capturing mods' direct draws failed and is off until restart", t);
+        }
+    }
+
     /** Corner indices of triangles, or null when the vertices are plain quads in order. */
     private static int[] triangles(BufferBuilder.RenderedBuffer buffer, BufferBuilder.DrawState state) {
         int n = state.vertexCount();

@@ -600,10 +600,10 @@ public final class RtBlockMaterials {
      * treating that as a real height field would displace the entire material instead of leaving it flat.
      */
     private static boolean heightVaries(NativeImage normal, int width, int height, Candidate candidate) {
-        int first = sample(normal, 0, 0, width, height, candidate.blockSprite(), candidate.frame);
+        int first = ARGB.alpha(sample(normal, 0, 0, width, height, candidate.blockSprite(), candidate.frame));
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                if (sample(normal, x, y, width, height, candidate.blockSprite(), candidate.frame) != first) {
+                if (ARGB.alpha(sample(normal, x, y, width, height, candidate.blockSprite(), candidate.frame)) != first) {
                     return true;
                 }
             }

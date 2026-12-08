@@ -229,7 +229,8 @@ public final class RtPipeline {
                 for (int b = 0; b < nb; b++) {
                     int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
                     if (b == ENTITY_ALBEDO_BINDING) { if(rgen.contains("_dh.rgen")) stages |= VK_SHADER_STAGE_RAYGEN_BIT_KHR;
-                        if(hasAhit) stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR; }
+                        // Intersection: DH 3.4 model faces are cut out by their texture's clear texels.
+                        if(hasAhit) stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_INTERSECTION_BIT_KHR; }
                     bl.get(b).binding(b).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                             .descriptorCount(bindlessTextures).stageFlags(stages);
                     int flags = VK12.VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;

@@ -5,7 +5,7 @@ struct HeightPatch { float height; float2 gradient; };
 float heightTexel(MaterialHeader h, float2 tileSize, int2 pixel) {
     int2 size=int2(tileSize);
     float2 local=(float2(((pixel % size)+size)%size)+0.5)/tileSize;
-    return samplePageNormalAo(h.texturePage, h.materialUv.xy + local * h.materialUv.zw, 0.0).a;
+    return samplePageHeight(h.texturePage, h.materialUv.xy + local * h.materialUv.zw);
 }
 HeightPatch smoothHeight(MaterialHeader h, float2 local, float2 tileSize) {
     float2 grid = frac(local) * tileSize;
@@ -20,10 +20,10 @@ HeightPatch smoothHeight(MaterialHeader h, float2 local, float2 tileSize) {
         // these four reads reproduce what the original assembles from nine texel fetches. Sampling the
         // corners themselves instead collapses this to plain bilinear - the cheaper mode's field - and
         // the smoothing that defines the quality mode never runs.
-        box = float4(samplePageNormalAo(h.texturePage, base + px * float2(-0.5, -0.5), 0).a,
-                samplePageNormalAo(h.texturePage, base + px * float2(0.5, -0.5), 0).a,
-                samplePageNormalAo(h.texturePage, base + px * float2(-0.5, 0.5), 0).a,
-                samplePageNormalAo(h.texturePage, base + px * float2(0.5, 0.5), 0).a);
+        box = float4(samplePageHeight(h.texturePage, base + px * float2(-0.5, -0.5)),
+                samplePageHeight(h.texturePage, base + px * float2(0.5, -0.5)),
+                samplePageHeight(h.texturePage, base + px * float2(-0.5, 0.5)),
+                samplePageHeight(h.texturePage, base + px * float2(0.5, 0.5)));
     } else {
         float a=heightTexel(h,tileSize,cell+int2(-1,-1));
         float b=heightTexel(h,tileSize,cell+int2( 0,-1));
@@ -55,7 +55,7 @@ float smoothHeightFast(MaterialHeader h, float2 local, float2 tileSize) {
 // from the texels in float for every refinement. The fast field is 8-bit and hardware-interpolated: good enough
 // to find the crossing, but its quantized slopes cut relief edges into saw teeth when the crossing is refined on it.
 HeightHit traceSmoothHeight(MaterialHeader h, float2 start, float2 rayUv, float2 tileSize,
-        uint steps, uint refinements, bool exact = false) {
+        uint steps, uint refinements, bool exact = false, bool needGradient = true) {
     HeightHit result; result.uv=start; result.depth=0; result.gradient=float2(0,0);
     float initialHeight=smoothHeightFast(h,start,tileSize);
     if (initialHeight >= 1.0-1e-6) return result;
@@ -80,14 +80,14 @@ HeightHit traceSmoothHeight(MaterialHeader h, float2 start, float2 rayUv, float2
     }
     result.depth=lerp(lo,hi,saturate(-gapLo/max(gapHi-gapLo,1e-7)));
     result.uv=start-rayUv*result.depth;
-    result.gradient=smoothHeight(h,result.uv,tileSize).gradient;
+    if (needGradient) result.gradient=smoothHeight(h,result.uv,tileSize).gradient;
     return result;
 }
 float heightVisibility(MaterialHeader h, HeightHit hit, float2 tileSize, float2 lightUv, uint steps) {
     float visible=1.0;
     for(uint i=1;i<=steps;i++) {
         float rise=hit.depth*float(i)/float(steps);
-        float rayHeight=1.0-hit.depth+rise;
+        float rayHeight=1.0-hit.depth+rise+0.008;
         float obstacle=smoothHeightFast(h,hit.uv+lightUv*rise,tileSize);
         visible=min(visible,saturate((rayHeight-obstacle)*100.0+0.5));
         if (visible<0.003) break;

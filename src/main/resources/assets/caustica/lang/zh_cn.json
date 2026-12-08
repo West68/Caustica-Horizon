@@ -522,6 +522,7 @@
   "caustica.options.rt.debugView.31": "诊断：凹凸对光源光的遮挡系数（白=不挡 黑=挡住）",
   "caustica.options.rt.debugView.32": "诊断：表面反弹带回的光来自哪里（红=乱射撞到光源 绿=瞄准撞到光源 蓝=其他）",
   "caustica.options.rt.debugView.33": "对照：不限制乱射撞到光源的亮点（旧版效果）",
+  "caustica.options.rt.debugView.34": "检查：坏数值像素标成紫红色",
   "caustica.enhanced.underwaterFog": "水下体积雾",
   "caustica.enhanced.underwaterFog.0": "光追光束",
   "caustica.enhanced.underwaterFog.1": "简易（省帧）",
@@ -533,5 +534,7 @@
   "caustica.enhanced.glassReflection.0": "关闭（省帧）",
   "caustica.enhanced.glassReflection.1": "标准",
   "caustica.enhanced.glassReflection.2": "镜面（高配）",
-  "caustica.enhanced.glassReflection.tooltip": "关闭：玻璃不追踪反射，帧率更高。\n标准：反射天空；斜看时还能看到被阳光照到和自己发光的物体。\n镜面：完整反射周围场景，包括阴影中的物体和手持光源照亮的地方，正看也有淡淡的倒影。每个玻璃像素要多追踪几条光线，较耗帧率。\n冰、史莱姆块等透光方块同样生效。"
+  "caustica.enhanced.glassReflection.tooltip": "关闭：玻璃不追踪反射，帧率更高。\n标准：反射天空；斜看时还能看到被阳光照到和自己发光的物体。\n镜面：完整反射周围场景，包括阴影中的物体和手持光源照亮的地方，正看也有淡淡的倒影。每个玻璃像素要多追踪几条光线，较耗帧率。\n冰、史莱姆块等透光方块同样生效。",
+  "caustica.enhanced.refraction": "玻璃与水折射",
+  "caustica.enhanced.refraction.tooltip": "开启：玻璃与水使用真实折射率（IOR）偏折光线，包含水下焦散与内部全反射。\n关闭（省帧，类 ITRP）：保留清晰表面菲涅尔镜面反射、干净直线透射与浅层吸光/染色，跳过折射偏折、内部全反射与额外折射引导射线，大幅提升大量玻璃与水面场景帧率。"
 }

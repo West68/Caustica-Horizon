@@ -454,16 +454,19 @@ public final class RtEntities {
             }
         }
 
-        /** Publish all sequential displacement writes with one VMA flush per used page. */
-        void flushWrites() {
+        /** Publish all sequential displacement writes with one VMA flush per used page; returns bytes flushed. */
+        long flushWrites() {
+            long flushed = 0L;
             for (int i = 0; i < dirtyEnds.size(); i++) {
                 long bytes = dirtyEnds.getLong(i);
                 if (bytes == 0L) {
                     continue;
                 }
                 pages.get(i).flush(0L, bytes);
+                flushed = Math.addExact(flushed, bytes);
                 RtFrameStats.FRAME.count("entityMotionFlushes", 1);
             }
+            return flushed;
         }
 
         void destroy() {
@@ -677,7 +680,9 @@ public final class RtEntities {
             if(coverage.bytes()<=DH_COVERAGE_BYTES){coverage.write(MemoryUtil.memByteBuffer(build.tableBase+offset,coverage.bytes()),rbx,rby,rbz);build.table.buffer.flush(offset,coverage.bytes());dhCoverageAddress=build.geomTableAddr+offset;}
         }
         long dhMaterialAddress=dhLods.isEmpty()?0L:DhLodMaterials.INSTANCE.address(ctx);
+        long dhQuadsInTlas=0L;
         for(var lod:dhLods) {
+            dhQuadsInTlas+=lod.snapshot.quads().size();
             beginBuildIfNeeded(ctx,build);
             int n=lod.snapshot.quads().size();long a=lod.geometry.deviceAddress;
             writeTableEntry(build,a,0,0,RtDhLods.INSTANCE.counterAddress(ctx),0,0,0,new int[]{0,0},MASK_ALL);
@@ -688,6 +693,9 @@ public final class RtEntities {
             build.instances.add(new RtAccel.Instance(translationTransform((float)((double)lod.snapshot.minBlockX()-rbx),lod.snapshot.minY()-rby,(float)((double)lod.snapshot.minBlockZ()-rbz)),lod.accel().deviceAddress,ENTITY_BIT|build.count,MASK_ALL,RtAccel.SBT_DH_OFFSET));
             build.count++;
         }
+        // Proof for the far-LOD path: sections and quads that actually reached this frame's TLAS inputs.
+        RtFrameStats.FRAME.count("dhSections", dhLods.size());
+        RtFrameStats.FRAME.count("dhQuads", dhQuadsInTlas);
         evictStaleAccels(ctx);
         evictStaleBes(ctx);
         RtFrameStats.FRAME.count("entityRetainedGeometryBytes", retainedGeometryBytes);
@@ -696,9 +704,15 @@ public final class RtEntities {
             return new FrameEntities(base, List.of(), List.of(), 0L, null);
         }
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.uploadFlush")) {
-            build.motion.flushWrites();
+            // Split from the outer stage so a run pinpoints which flush dominates the frame.
+            try (RtFrameStats.Scope motion = RtFrameStats.FRAME.stage("entity.motionFlush")) {
+                long flushed = build.motion.flushWrites();
+                RtFrameStats.FRAME.count("entityMotionFlushBytes", flushed);
+            }
             if (build.count > 0) {
-                build.table.buffer.flush(0L, (long) build.count * TABLE_ENTRY_BYTES);
+                try (RtFrameStats.Scope table = RtFrameStats.FRAME.stage("entity.tableFlush")) {
+                    build.table.buffer.flush(0L, (long) build.count * TABLE_ENTRY_BYTES);
+                }
                 RtFrameStats.FRAME.count("entityTableFlushes", 1);
             }
         }
@@ -958,6 +972,13 @@ public final class RtEntities {
                             && !CausticaConfig.Rt.Entities.NAME_TAG_SHADOWS.value();
                     collector.itemEmissionFloor = entity instanceof net.minecraft.world.entity.decoration.GlowItemFrame ? 0.15f : 0f;
                     dispatcher.submit(state, cameraState, 0.0, 0.0, 0.0, entityPoseStack, collector);
+                    if (entity instanceof net.minecraft.world.entity.decoration.ItemFrame) {
+                        // 2D items in item frames are cutout quads floating millimeters in front of the leather backing;
+                        // preserve cutout alpha-testing on indirect bounce rays so shadow-side frames are not blacked out.
+                        for (int p = 0; p < capture.prim.size(); p += 12) {
+                            capture.prim.set(p + 9, Float.intBitsToFloat(Float.floatToRawIntBits(capture.prim.getFloat(p + 9)) | 32768));
+                        }
+                    }
                 } finally {
                     collector.suppressTextShadows = false;
                     collector.itemEmissionFloor = 0f;
@@ -1189,14 +1210,30 @@ public final class RtEntities {
         // Its position stays exact every frame (reemitLast); only limb poses refresh less often. Scaled by the
         // frame rate, so a slow frame rate never drops the pose rate further; staggered by id to spread the load.
         double refreshMs;
+        int minPeriod;
         if (behind) {
             if (distSq < 6.0 * 6.0) return false;
-            refreshMs = distSq < 24.0 * 24.0 ? 50.0 : 66.0;
+            if (distSq < 24.0 * 24.0) {
+                refreshMs = 50.0;
+                minPeriod = 2;
+            } else {
+                refreshMs = 66.0;
+                minPeriod = 3;
+            }
         } else {
             if (distSq < 16.0 * 16.0) return false;
-            refreshMs = distSq < 40.0 * 40.0 ? 33.0 : distSq < 80.0 * 80.0 ? 50.0 : 66.0;
+            if (distSq < 28.0 * 28.0) {
+                refreshMs = 33.0;
+                minPeriod = 1;
+            } else if (distSq < 48.0 * 48.0) {
+                refreshMs = 45.0;
+                minPeriod = 2;
+            } else {
+                refreshMs = 66.0;
+                minPeriod = 3;
+            }
         }
-        int period = Math.clamp(Math.round(Minecraft.getInstance().getFps() * refreshMs / 1000.0), 1, 4);
+        int period = Math.max(minPeriod, Math.min(4, (int) Math.round(Minecraft.getInstance().getFps() * refreshMs / 1000.0)));
         return Math.floorMod(RtComposite.frameCounter() + id, (long) period) != 0L;
     }
 
