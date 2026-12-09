@@ -31,14 +31,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(VulkanInstance.class)
 public abstract class VulkanInstanceMixin {
+	//? if <26.4 {
 	@Inject(method = "<init>(IZZ)V", at = @At("HEAD"))
 	private static void caustica$initializeStreamline(int debugVerbosity, boolean wantsDebugLabels, boolean validation,
 			CallbackInfo ci) {
+	//?} else {
+	/*@Inject(method = "<init>(Ljava/lang/String;IIZZ)V", at = @At("HEAD"))
+	private static void caustica$initializeStreamline(String applicationName, int applicationVersion,
+			int debugVerbosity, boolean wantsDebugLabels, boolean validation, CallbackInfo ci) {
+	*///?}
 		// Streamline's manual-hooking preference must be established before the first Vulkan API call.
 		StreamlineRuntime.initializeForVulkan();
 	}
 
-	@org.spongepowered.asm.mixin.injection.Redirect(method = "<init>(IZZ)V",
+	@org.spongepowered.asm.mixin.injection.Redirect(
+			//? if <26.4 {
+			method = "<init>(IZZ)V",
+			//?} else {
+			/*method = "<init>(Ljava/lang/String;IIZZ)V",
+			*///?}
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/VK12;vkCreateInstance(Lorg/lwjgl/vulkan/VkInstanceCreateInfo;Lorg/lwjgl/vulkan/VkAllocationCallbacks;Lorg/lwjgl/PointerBuffer;)I"))
 	private int caustica$createInstanceThroughStreamline(VkInstanceCreateInfo createInfo,
@@ -54,8 +65,14 @@ public abstract class VulkanInstanceMixin {
 	private Set<String> enabledExtensions;
 
 	@Inject(method = "<init>", at = @At(value = "INVOKE", target = "Ljava/util/Set;size()I"))
+	//? if <26.4 {
 	private void caustica$addColorSpaceExtension(int debugVerbosity, boolean wantsDebugLabels, boolean validation,
 			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
+	//?} else {
+	/*private void caustica$addColorSpaceExtension(String applicationName, int applicationVersion,
+			int debugVerbosity, boolean wantsDebugLabels, boolean validation,
+			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
+	*///?}
 		if (availableExtensions.contains(SWAPCHAIN_COLORSPACE)) {
 			if (this.enabledExtensions.add(SWAPCHAIN_COLORSPACE)) {
 				CausticaMod.LOGGER.info("Enabling instance extension {} for HDR swapchain color spaces", SWAPCHAIN_COLORSPACE);

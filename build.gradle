@@ -589,9 +589,7 @@ def renderpearlMoves = [
 	"com.mojang.blaze3d.pipeline.BlendFunction": "com.mojang.renderpearl.api.pipeline.BlendFunction",
 	"com.mojang.blaze3d.pipeline.ColorTargetState": "com.mojang.renderpearl.api.pipeline.ColorTargetState",
 	"com.mojang.blaze3d.pipeline.CompiledRenderPipeline": "com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline",
-	"com.mojang.blaze3d.pipeline.RenderPipeline": "com.mojang.renderpearl.api.pipeline.RenderPipeline",
 	"com.mojang.blaze3d.shaders.GpuDebugOptions": "com.mojang.renderpearl.api.device.GpuDebugOptions",
-	"com.mojang.blaze3d.shaders.ShaderSource": "com.mojang.renderpearl.api.pipeline.ShaderSource",
 	"com.mojang.blaze3d.shaders.UniformType": "com.mojang.renderpearl.api.pipeline.UniformType",
 	"com.mojang.blaze3d.systems.BackendCreationException": "com.mojang.renderpearl.api.device.BackendCreationException",
 	"com.mojang.blaze3d.systems.CommandEncoderBackend": "com.mojang.renderpearl.backend.api.CommandEncoderBackend",
@@ -606,6 +604,8 @@ def renderpearlMoves = [
 	"com.mojang.blaze3d.textures.GpuTexture;": "com.mojang.renderpearl.api.textures.GpuTexture;",
 ]
 def atLeast263 = stonecutter.eval(stonecutter.current.version, ">=26.3")
+def is263 = stonecutter.eval(stonecutter.current.version, "=26.3")
+def atLeast264 = stonecutter.eval(stonecutter.current.version, ">=26.4")
 // 26.3 ships SDL instead of GLFW. Only the external-Vulkan window code (used by the 1.20.1 / 1.21.1 ports, never
 // on 26.x) touches GLFW, so it is needed to compile and never loaded at runtime.
 if (atLeast263) {
@@ -624,15 +624,27 @@ stonecutter.replacements {
 		if (from.endsWith(";")) { slashFrom += ";"; slashTo += ";" } // exact class, not a prefix of a longer name
 		string(atLeast263) { replace("L" + slashFrom, "L" + slashTo) }
 	}
+	// 26.3 moved RenderPipeline & ShaderSource into renderpearl; 26.4 moved them back to blaze3d.pipeline.
+	string(is263) { replace("com.mojang.blaze3d.pipeline.RenderPipeline", "com.mojang.renderpearl.api.pipeline.RenderPipeline") }
+	string(is263) { replace("Lcom/mojang/blaze3d/pipeline/RenderPipeline", "Lcom/mojang/renderpearl/api/pipeline/RenderPipeline") }
+	string(is263) { replace("com.mojang.blaze3d.shaders.ShaderSource", "com.mojang.renderpearl.api.pipeline.ShaderSource") }
+	string(is263) { replace("Lcom/mojang/blaze3d/shaders/ShaderSource", "Lcom/mojang/renderpearl/api/pipeline/ShaderSource") }
+	string(atLeast264) { replace("com.mojang.blaze3d.shaders.ShaderSource", "com.mojang.blaze3d.pipeline.ShaderSource") }
+	string(atLeast264) { replace("Lcom/mojang/blaze3d/shaders/ShaderSource", "Lcom/mojang/blaze3d/pipeline/ShaderSource") }
+	string(atLeast264) { replace("net.minecraft.client.renderer.RenderPipelines", "net.minecraft.client.renderer.pipeline.RenderPipelines") }
 	// 26.3: VulkanPNextStruct(sType, size) -> VulkanPNextStruct(StructClass.class, sType, size)
 	regex(atLeast263) {
 		replace(/new VulkanPNextStruct\((\s*)([\w.]+),(\s*)(\w+)\.SIZEOF\)/, 'new VulkanPNextStruct($4.class,$1$2,$3$4.SIZEOF)',
 			/new VulkanPNextStruct\((\w+)\.class,(\s*)([\w.]+),(\s*)\1\.SIZEOF\)/, 'new VulkanPNextStruct($2$3,$4$1.SIZEOF)')
 	}
-	// 26.3: render passes take a compiled pipeline; textures bind through setUniform.
-	regex(atLeast263) {
+	// 26.3+: render passes take a compiled pipeline (26.4 also requires pass.activeSubpass()); textures bind through setUniform.
+	regex(is263) {
 		replace(/\bpass\.setPipeline\((.+?)\);/, 'pass.setPipeline(com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline($1));',
 			/\bpass\.setPipeline\(com\.mojang\.blaze3d\.systems\.RenderSystem\.getCompiledPipeline\((.+?)\)\);/, 'pass.setPipeline($1);')
+	}
+	regex(atLeast264) {
+		replace(/\bpass\.setPipeline\((.+?)\);/, 'pass.setPipeline(com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline($1, pass.activeSubpass()));',
+			/\bpass\.setPipeline\(com\.mojang\.blaze3d\.systems\.RenderSystem\.getCompiledPipeline\((.+?), pass\.activeSubpass\(\)\)\);/, 'pass.setPipeline($1);')
 	}
 	string(atLeast263) { replace("pass.bindTexture(", "pass.setUniform(") }
 	// 26.3: bind-group samplers are declared as combined image samplers.
@@ -646,6 +658,9 @@ stonecutter.replacements {
 // ---- Per-version resource overrides: src/main/resources-<mc>/ replaces same-path files from src/main/resources ----
 // Used for GLSL that must follow each version's shader dialect (see tools/port/make_263_shaders.py).
 def resourceOverride = rootProject.file("src/main/resources-${project.minecraft_version}")
+if (!resourceOverride.isDirectory() && atLeast263) {
+	resourceOverride = rootProject.file("src/main/resources-26.3")
+}
 if (resourceOverride.isDirectory()) {
 	def overridden = fileTree(resourceOverride).files.collect {
 		resourceOverride.toPath().relativize(it.toPath()).toString().replace(File.separator, '/')

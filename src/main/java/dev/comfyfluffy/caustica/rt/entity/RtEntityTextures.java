@@ -12,7 +12,9 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
+//? if <26.4 {
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//?}
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.Identifier;
 
@@ -167,7 +169,11 @@ public final class RtEntityTextures {
         }
         long view = 0L;
         try {
+            //? if <26.4 {
             GpuTextureView v = Minecraft.getInstance().getTextureManager().getTexture(atlasLocation).getTextureView();
+            //?} else {
+            /*GpuTextureView v = Minecraft.getInstance().getTextureManager().getTexture(atlasLocation).textureView();
+            *///?}
             view = vkImageView(v);
         } catch (Throwable t) {
             if (!loggedFailure) {
@@ -189,7 +195,11 @@ public final class RtEntityTextures {
      * TextureManager on first use and then resolved/cached by the ordinary atlas-slot path, so it
      * survives {@link #reset} like any other atlas. Falls back to slot 0 if registration fails.
      */
+    //? if >=26.4 {
+    /*private net.minecraft.client.renderer.texture.TextureResources whiteTexture;
+    *///?}
     public int whiteSlot() {
+        //? if <26.4 {
         if (!whiteRegistered) {
             whiteRegistered = true; // one attempt; on failure slotForAtlas caches the slot-0 fallback
             NativeImage image = new NativeImage(1, 1, false);
@@ -198,6 +208,19 @@ public final class RtEntityTextures {
                     .register(WHITE_LOCATION, new DynamicTexture(() -> "caustica RT white", image));
         }
         return slotForAtlas(WHITE_LOCATION);
+        //?} else {
+        /*if (!whiteRegistered) {
+            whiteRegistered = true;
+            try (NativeImage image = new NativeImage(1, 1, false)) {
+                image.setPixel(0, 0, 0xFFFFFFFF);
+                whiteTexture = net.minecraft.client.renderer.texture.TextureResources.from2dImage(
+                        () -> "caustica RT white", image);
+            } catch (Throwable t) {
+                CausticaMod.LOGGER.warn("RT white texture creation failed", t);
+            }
+        }
+        return whiteTexture != null ? slotForView(vkImageView(whiteTexture.textureView())) : 0;
+        *///?}
     }
 
     /**

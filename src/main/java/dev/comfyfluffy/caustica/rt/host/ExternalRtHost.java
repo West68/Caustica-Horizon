@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.host;
 
+//? if <26.4 {
 import com.mojang.blaze3d.opengl.GlTexture;
+//?}
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
@@ -97,6 +99,7 @@ final class ExternalRtHost implements RtHost, RtHost.Commands {
 
     /** Vulkan view of a game texture, or 0 when it is closed or of a kind that cannot be shared. */
     long imageView(GpuTextureView view) {
+        //? if <26.4 {
         if (view == null || view.isClosed() || view.texture().isClosed() || !(view.texture() instanceof GlTexture texture)) {
             return 0L;
         }
@@ -108,5 +111,8 @@ final class ExternalRtHost implements RtHost, RtHost.Commands {
         // The texture, not the view, is the identity: the game may create several views of one texture.
         return core.textureView(texture, texture.getLabel(), texture.glId(), texture.getWidth(0), texture.getHeight(0),
                 texture.getMipLevels());
+        //?} else {
+        /*return 0L;
+        *///?}
     }
 }

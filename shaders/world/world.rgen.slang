@@ -479,6 +479,14 @@ float3 cosineDir(float3 n, inout uint s) {
     return normalize(local.x * t + local.y * b + local.z * n);
 }
 
+// Uniform sphere sample (pdf = 1 / (4 * PI)) for isotropic volumetric particles (smoke/cloud).
+float3 uniformSphereDir(inout uint s) {
+    float z = 1.0 - 2.0 * rndf(s);
+    float r = sqrt(max(0.0, 1.0 - z * z));
+    float phi = 6.2831853 * rndf(s);
+    return float3(r * cos(phi), r * sin(phi), z);
+}
+
 // Guide cone toward one hint sphere (centre relative to the grid origin, radius w). False when p is inside it.
 bool guideCone(float4 hint, float3 p, out float3 axis, out float cosMax, out float oneMinusCos, out float dist) {
     float3 delta = worldPush.torchGuideOrigin.xyz + hint.xyz - p;
@@ -855,7 +863,7 @@ bool reflectedDirect(float3 origin, float3 dir, inout uint seed, out float3 radi
 }
 
 float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,float rough,
-        bool pbr,float2 localVisibility,bool inWater,float3 extinction,inout uint seed) {
+        bool pbr,float2 localVisibility,bool inWater,float3 extinction,inout uint seed,bool isotropic=false) {
     // The hand/first-person item owns the held emitters, so shading it with them used to be skipped
     // outright to avoid the torch blowing out the pixels two centimetres from it. That also left the hand
     // and the held block unlit, which is the reported bug. Open it only for the camera ray's own hand
@@ -879,9 +887,10 @@ float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,flo
     float3 delta=lp.xyz-hitPos;float distance=length(delta);
     float attenuation=heldFalloff(distance,lp.w);
     if(attenuation<=0 || distance<=0.01)return float3(0,0,0);
-    float3 ld=delta/distance;float cosine=max(dot(n,ld),0.0);
+    float3 ld=delta/distance;float cosine=isotropic?0.25:max(dot(n,ld),0.0);
     if(cosine<=0)return float3(0,0,0);
-    float3 vis=visibilityMasked(hitPos+n*SURF_BIAS,normalize(lp.xyz-(hitPos+n*SURF_BIAS)),max(length(lp.xyz-(hitPos+n*SURF_BIAS))-.002,RAY_TMIN),4u);
+    float3 shadowOrigin=isotropic?hitPos:(hitPos+n*SURF_BIAS);
+    float3 vis=visibilityMasked(shadowOrigin,normalize(lp.xyz-shadowOrigin),max(length(lp.xyz-shadowOrigin)-.002,RAY_TMIN),4u);
     // ITRP HeldLight.glsl: shadow * 0.85 + 0.15. Zero restores full physical occlusion.
     vis=lerp(float3(worldPush.offLightColor.w),float3(1.0),vis*(main?localVisibility.x:localVisibility.y));
     if(inWater)vis*=exp(-extinction*min(distance,shadowVis.a>0?shadowVis.a:distance));
@@ -1572,7 +1581,7 @@ Reservoir resEmpty() {
 // Front hemisphere: the sun NEE's Lambert(+GGX) split. Back hemisphere with sss > 0: HG transmission.
 float3 evalSampleContrib(float3 sp, float3 lnrm, float3 le, float area, float3 hitPos, float3 n,
                          float3 v, float3 rd, float3 diffAlb, float3 F0, float rough, bool pbr,
-                         float sss, out float phat) {
+                         float sss, out float phat, bool isotropic = false) {
     phat = 0.0;
     float3 toL = sp - hitPos;
     float dist2 = dot(toL, toL);
@@ -1582,9 +1591,13 @@ float3 evalSampleContrib(float3 sp, float3 lnrm, float3 le, float area, float3 h
     float cosL = max(0.0, dot(lnrm, -wi));
     if (cosL <= 0.0) { if (gv_risProbe) gv_candFace++; return float3(0.0, 0.0, 0.0); } // receiver behind the emitter face
     float ndl = dot(n, wi);
-    if (gv_risProbe && ndl <= 0.0 && sss <= 0.0) gv_candBack++;
+    if (gv_risProbe && !isotropic && ndl <= 0.0 && sss <= 0.0) gv_candBack++;
     float3 contrib = float3(0.0, 0.0, 0.0);
-    if (ndl > 0.0) {
+    if (isotropic) {
+        // Isotropic volumetric scattering: phase 1 / (4 * PI) without camera-normal dot(n, wi) cutoff.
+        float G = cosL / dist2;
+        contrib = diffAlb * (0.25 * INV_PI) * le * (G * area);
+    } else if (ndl > 0.0) {
         float G = ndl * cosL / dist2;
         float3 brdf = diffAlb * INV_PI;
         if (pbr) {
@@ -1707,7 +1720,7 @@ static const uint RIS_MAX_DIFFUSE_DEPTH = 2u;
 
 Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
                      float rough, bool pbr, float sss, uint shadedDepth,
-                     inout uint seed, inout uint proposalSeed) {
+                     inout uint seed, inout uint proposalSeed, bool isotropic = false) {
     Reservoir r = resEmpty();
     LightGridCell gridCell;
     int3 gridCellCoord;
@@ -1746,7 +1759,7 @@ Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAl
         float3 rawLe = lightRawRadiance(lg);
         float3 le = lightShadedRadiance(lg, rawLe);
         float phat;
-        evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd, diffAlb, F0, rough, pbr, sss, phat);
+        evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd, diffAlb, F0, rough, pbr, sss, phat, isotropic);
         if (phat <= 0.0) continue;
         float w = phat / max(proposalPdf(lg, area, rawLe, gridCell, gridCellCoord, localProbability), 1.0e-20);
         r.wSum += w;
@@ -1765,20 +1778,22 @@ Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAl
 // Recompute the survivor's contribution, cast ONE shadow ray from the sample's side of the surface, and
 // return throughput-free radiance contrib*vis*W. No cloud shadow: block lights sit under the deck.
 float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                      float3 F0, float rough, bool pbr, float sss) {
+                      float3 F0, float rough, bool pbr, float sss, bool isotropic = false) {
     gv_risStage = 1u;
     if (s.W <= 0.0 || s.phat <= 0.0) return float3(0.0, 0.0, 0.0);
     gv_risStage = 2u;
     float phat;
     float3 contrib = evalSampleContrib(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
-            diffAlb, F0, rough, pbr, sss, phat);
+            diffAlb, F0, rough, pbr, sss, phat, isotropic);
     if (phat <= 0.0) return float3(0.0, 0.0, 0.0);
     // Bias the origin to the sample's side first, then measure the ray from it, so the stop-short margin
-    // can never let the ray reach the emitter's own face.
+    // can never let the ray reach the emitter's own face. Volumetric particles are excluded from
+    // secondaryReceiverMask, so start directly at hitPos to avoid pushing into an adjacent ceiling/wall.
     float side = dot(n, s.pos - hitPos) >= 0.0 ? 1.0 : -1.0;
-    float3 origin = hitPos + side * n * SURF_BIAS;
+    float3 origin = isotropic ? hitPos : (hitPos + side * n * SURF_BIAS);
     float3 toL = s.pos - origin;
     float dist = length(toL);
+    if (dist <= RAY_TMIN) return float3(0.0, 0.0, 0.0);
     float3 vis = visibilityMasked(origin, toL / dist, dist * 0.999, secondaryReceiverMask);
     gv_risStage = max(vis.x, max(vis.y, vis.z)) > 0.0 ? (max(contrib.x, max(contrib.y, contrib.z)) > 0.0 ? 5u : 4u) : 3u;
     if (pc.debugView == 26u && gv_risProbe && gv_risStage == 3u) {
@@ -2267,9 +2282,10 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // view direction: blown-out white facing the sun, dark grey side-on. A snowfall is a volume of
             // tumbling flakes; light it with the mean |cos| of random orientations instead.
             const bool weatherSnow = payload.f0.z > 0.5;
-            float ndl = weatherSnow ? 0.5 : abs(signedNdl);
+            const bool volumetricParticle = payload.f0.y > 0.5;
+            float ndl = weatherSnow ? 0.5 : (volumetricParticle ? 0.25 : abs(signedNdl));
             if (ndl > 0.0) {
-                float3 shadowOrigin = hitPos + (signedNdl >= 0.0 ? n : -n) * SURF_BIAS;
+                float3 shadowOrigin = volumetricParticle ? hitPos : (hitPos + (signedNdl >= 0.0 ? n : -n) * SURF_BIAS);
                 float3 vis = visibility(shadowOrigin, lightDir, 10000.0);
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     L += throughput * albedo * INV_PI * activeLightRadiance * ndl * vis;
@@ -2283,9 +2299,9 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             if (risOn && diffuseDepth <= risMaxDepth && !weatherSnow) {
                 float3 pn = dot(n, rd) <= 0.0 ? n : -n;
                 Reservoir pr = risInitial(hitPos, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0,
-                        uint(diffuseDepth), seed, proposalSeed);
+                        uint(diffuseDepth), seed, proposalSeed, volumetricParticle);
                 if (pr.M > 0.0) {
-                    float3 pc0 = throughput * shadeReservoir(pr, hitPos, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0);
+                    float3 pc0 = throughput * shadeReservoir(pr, hitPos, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0, volumetricParticle);
                     if (!any(isnan(pc0)) && !any(isinf(pc0))) L += pc0;
                     particleRis = true;
                 }
@@ -2295,13 +2311,20 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             if (bounce >= maxBounces) {
                 break;
             }
-            L+=throughput*heldLighting(hitPos,n,-rd,albedo,float3(0,0,0),1.0,false,float2(1,1),inWater,waterExt,seed);
+            L+=throughput*heldLighting(hitPos,n,-rd,albedo,float3(0,0,0),1.0,false,float2(1,1),inWater,waterExt,seed,volumetricParticle);
             throughput *= albedo;
-            // Snow gathers sky light from above. Following the camera-facing sheet sent its rays back
-            // toward the viewer, onto ice and water, which flickered beside frozen rivers.
-            float3 continueN = weatherSnow ? float3(0.0, 1.0, 0.0) : n;
-            ro = hitPos + continueN * SURF_BIAS;
-            rd = cosineDir(continueN, seed);
+            // Volumetric smoke/cloud particles scatter isotropically over the full sphere and start from hitPos
+            // (particles are excluded from secondaryReceiverMask), avoiding ceiling/wall self-occlusion.
+            if (volumetricParticle) {
+                ro = hitPos;
+                rd = uniformSphereDir(seed);
+            } else {
+                // Snow gathers sky light from above. Following the camera-facing sheet sent its rays back
+                // toward the viewer, onto ice and water, which flickered beside frozen rivers.
+                float3 continueN = weatherSnow ? float3(0.0, 1.0, 0.0) : n;
+                ro = hitPos + continueN * SURF_BIAS;
+                rd = cosineDir(continueN, seed);
+            }
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
             showCelestial = false; pathDiffuse = true; // diffuse receiver: direct sun/moon was handled by NEE above
             continue;

@@ -45,6 +45,9 @@ public final class RtParticleCapture implements VertexConsumer {
     // Weather snow columns: shaded as a scattering volume (world.rgen), not as the camera-facing plane.
     private boolean snowStyle;
     public void snowStyle(boolean enabled) { snowStyle=enabled; }
+    // 烟雾/云雾等体积散射粒子：采用各向同性散射与全向间接光续射，避免被摄像机法线截断下方篝火等方块光源。
+    private boolean volumetricStyle;
+    public void volumetricStyle(boolean enabled) { volumetricStyle=enabled; }
     // Vanilla draws self-lit particles (flame, end rod, portal, glow...) through a raised lightmap value.
     // The path tracer ignores the lightmap, so the part above the world's block light becomes emission.
     private boolean selfLit;
@@ -97,6 +100,10 @@ public final class RtParticleCapture implements VertexConsumer {
         if(snowStyle && out.prim.size()>before) {
             for(int p=before;p<out.prim.size();p+=12)
                 out.prim.set(p+9,Float.intBitsToFloat(Float.floatToRawIntBits(out.prim.getFloat(p+9))|4096));
+        }
+        if(volumetricStyle && !rainStyle && out.prim.size()>before) {
+            for(int p=before;p<out.prim.size();p+=12)
+                out.prim.set(p+9,Float.intBitsToFloat(Float.floatToRawIntBits(out.prim.getFloat(p+9))|8192));
         }
         if(rainStyle && out.prim.size()>before) {
             for(int p=before;p<out.prim.size();p+=12)

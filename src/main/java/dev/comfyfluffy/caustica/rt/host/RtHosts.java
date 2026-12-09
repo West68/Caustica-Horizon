@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.host;
 
+//? if <26.4 {
 import com.mojang.blaze3d.opengl.GlTexture;
+//?}
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
@@ -246,6 +248,7 @@ public final class RtHosts {
         if (!live() || !external.core().inFrame()) {
             return;
         }
+        //? if <26.4 {
         try {
             if (!(main.getColorTexture() instanceof GlTexture texture)) {
                 throw new IllegalStateException("the game's picture is not an OpenGL texture: " + main.getColorTexture());
@@ -257,6 +260,7 @@ public final class RtHosts {
         } catch (Throwable t) {
             fail("submitting or showing a frame failed", t);
         }
+        //?}
     }
 
     /** For good: a partly submitted frame cannot be taken back. */

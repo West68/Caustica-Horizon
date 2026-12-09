@@ -1,15 +1,19 @@
 package dev.comfyfluffy.caustica.client;
 
+//? if <26.4 {
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.opengl.FrameBufferCache;
 import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.opengl.GlTextureView;
 import com.mojang.blaze3d.textures.GpuTexture;
+//?}
 import com.mojang.blaze3d.textures.GpuTextureView;
+//? if <26.4 {
 import dev.comfyfluffy.caustica.rt.host.RtHosts;
 
 import java.util.HashMap;
 import java.util.Map;
+//?}
 
 /**
  * The external Vulkan device's copy of the traced depth (RGBA16F, depth in alpha, bottom row first), seen as a
@@ -17,6 +21,7 @@ import java.util.Map;
  * Only valid after {@link RtHosts#finishFrame}, which makes OpenGL wait for the copy.
  */
 final class SharedDepthTexture {
+    //? if <26.4 {
     /** One wrapper per frame slot; the slots take turns. */
     private static final Map<Integer, View> VIEWS = new HashMap<>();
     /** Never used for framebuffers: the texture is only sampled. */
@@ -66,4 +71,15 @@ final class SharedDepthTexture {
             super(texture, 0, 1, cache);
         }
     }
+    //?} else {
+    /*private SharedDepthTexture() {
+    }
+
+    static GpuTextureView current() {
+        return null;
+    }
+
+    static void release() {
+    }
+    *///?}
 }

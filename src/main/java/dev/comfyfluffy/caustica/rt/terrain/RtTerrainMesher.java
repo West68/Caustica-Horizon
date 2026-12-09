@@ -678,7 +678,12 @@ final class RtTerrainMesher {
             if (n == 0) {
                 return;
             }
-            for (int i = 0; i < n; i++) { pending.get(i).oneSided = false; pending.get(i).dropped = false; }
+            for (int i = 0; i < n; i++) {
+                PendingQuad q = pending.get(i);
+                q.oneSided = false;
+                q.dropped = false;
+                q.foldedTwoSided = false;
+            }
             if (n >= 2 && n <= RESOLVE_CAP) {
                 resolveCoplanar(n);
             }
@@ -708,20 +713,56 @@ final class RtTerrainMesher {
                 for (int j = i + 1; j < n; j++) {
                     if (gid[j] == -1 && coincident(pending.get(i), pending.get(j))) {
                         gid[j] = i;
-                        markTwoSidedPair(pending.get(i), pending.get(j));
                     }
                 }
             }
+            boolean oneSidedPlants = dev.comfyfluffy.caustica.CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value();
             for (int r = 0; r < n; r++) {
                 if (gid[r] != r) {
                     continue; // not a group representative
+                }
+                if (oneSidedPlants) {
+                    // 阶段 1：先折叠同贴图反向 cutout 对，保留朝上的一面作为双面卡并标记 foldedTwoSided，
+                    // 避免后续被异贴图背面 quad 污染成 oneSided=true（例如 cross_emissive 模型的 firefly_bush）。
+                    for (int aIdx = r; aIdx < n; aIdx++) {
+                        if (gid[aIdx] != r) continue;
+                        PendingQuad a = pending.get(aIdx);
+                        if (a.dropped || !isCutoutCard(a)) continue;
+                        for (int bIdx = aIdx + 1; bIdx < n; bIdx++) {
+                            if (gid[bIdx] != r) continue;
+                            PendingQuad b = pending.get(bIdx);
+                            if (b.dropped || !isCutoutCard(b)) continue;
+                            if (a.sprite == b.sprite && isOppositeNormal(a, b)) {
+                                if (a.ny < b.ny) {
+                                    a.dropped = true;
+                                    b.foldedTwoSided = true;
+                                    break;
+                                } else {
+                                    b.dropped = true;
+                                    a.foldedTwoSided = true;
+                                }
+                            }
+                        }
+                    }
+                    // 阶段 2：仅对未丢弃且未折叠为双面卡的异贴图反向 cutout 对标记 oneSided。
+                    for (int aIdx = r; aIdx < n; aIdx++) {
+                        if (gid[aIdx] != r) continue;
+                        PendingQuad a = pending.get(aIdx);
+                        if (a.dropped || a.foldedTwoSided || !isCutoutCard(a)) continue;
+                        for (int bIdx = aIdx + 1; bIdx < n; bIdx++) {
+                            if (gid[bIdx] != r) continue;
+                            PendingQuad b = pending.get(bIdx);
+                            if (b.dropped || b.foldedTwoSided || !isCutoutCard(b)) continue;
+                            markTwoSidedPair(a, b);
+                        }
+                    }
                 }
                 int rank = 0;
                 // Pass 1: bases (opaque + untinted) — the first stays put (rank 0), so the overlay lands in
                 // front of it. Pass 2: overlays (cutout or tinted) — always pushed outward.
                 for (int k = 0; k < n; k++) {
                     PendingQuad q = pending.get(k);
-                    if (gid[k] == r && !(q.cutout || q.tinted)) {
+                    if (gid[k] == r && !q.dropped && !(q.cutout || q.tinted)) {
                         if (rank > 0) {
                             offset(q, OFFSET * rank);
                         }
@@ -730,7 +771,7 @@ final class RtTerrainMesher {
                 }
                 for (int k = 0; k < n; k++) {
                     PendingQuad q = pending.get(k);
-                    if (gid[k] == r && (q.cutout || q.tinted)) {
+                    if (gid[k] == r && !q.dropped && (q.cutout || q.tinted)) {
                         if (rank > 0) {
                             offset(q, OFFSET * rank);
                         }
@@ -740,6 +781,14 @@ final class RtTerrainMesher {
             }
         }
 
+        private static boolean isCutoutCard(PendingQuad q) {
+            return q.cutout && !q.translucent;
+        }
+
+        private static boolean isOppositeNormal(PendingQuad a, PendingQuad b) {
+            return a.nx * b.nx + a.ny * b.ny + a.nz * b.nz <= -0.99f;
+        }
+
         /**
          * A cutout face and its back face (cross plants, two-sided model planes): raster culls whichever faces
          * away, but a ray hits both, and the back face's UVs are mirrored, so its texels showed through the
@@ -747,15 +796,10 @@ final class RtTerrainMesher {
          * the hit on the side a face points away from.
          */
         private static void markTwoSidedPair(PendingQuad a, PendingQuad b) {
-            if (!a.cutout || !b.cutout || a.translucent || b.translucent) return;
-            if (a.nx * b.nx + a.ny * b.ny + a.nz * b.nz > -0.99f) return;
-            if (!dev.comfyfluffy.caustica.CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value()) return;
-            // Same sprite on both sides (cross plants): keep only the front face as a two-sided card. The
-            // any-hit facing test this replaces darkened the middle of grass clumps, and one card needs no
-            // per-ray test at all, keeps its fully-opaque micromap states and halves the triangles.
-            // Keep the upward-facing card: flat decals (redstone dust) list the DOWN face first, and keeping it
-            // offset the shading point into the block below, so the dust shaded as shadowed dark maroon.
-            if (a.sprite == b.sprite) { (a.ny < b.ny ? a : b).dropped = true; return; }
+            if (a.dropped || b.dropped || a.foldedTwoSided || b.foldedTwoSided) return;
+            if (!isCutoutCard(a) || !isCutoutCard(b)) return;
+            if (!isOppositeNormal(a, b)) return;
+            if (a.sprite == b.sprite) return;
             a.oneSided = true;
             b.oneSided = true;
         }
@@ -876,8 +920,12 @@ final class RtTerrainMesher {
             if(level==null)return true;
             if(level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,x,z)>y)return false;
             BlockPos at=new BlockPos(x,y,z);
+            //? if <26.4 {
             return level.getNoiseBiome(x>>2,y>>2,z>>2).value().getPrecipitationAt(at,level.getSeaLevel())
                     ==net.minecraft.world.level.biome.Biome.Precipitation.RAIN;
+            //?} else {
+            /*return level.getPrecipitationAt(at)==net.minecraft.world.level.biome.Biome.Precipitation.RAIN;
+            *///?}
         } catch(RuntimeException e) {
             return true;
         }
@@ -897,6 +945,7 @@ final class RtTerrainMesher {
         boolean relief;  // solid-object block: cutout faces keep parallax (TERRAIN_PRIM_RELIEF)
         boolean oneSided; // cutout face with a coincident back face: hit only from the side it faces
         boolean dropped;  // back face of a same-sprite two-sided pair: not emitted (the front card stands for both)
+        boolean foldedTwoSided; // surviving card of a same-sprite fold: stays two-sided and immune to cross-sprite oneSided
         float tr, tg, tb, emission;
         int materialId;
         final int[] rainSky=new int[4];
@@ -940,7 +989,11 @@ final class RtTerrainMesher {
      * tracer treats them as a smooth dielectric (Fresnel reflection + refraction + Beer–Lambert
      * absorption). Lava keeps {@code tint.w == 0.0} and stays an opaque emitter.
      */
+    //? if <26.4 {
     private static final class FluidCapture implements VertexConsumer, FluidRenderer.Output {
+    //?} else {
+    /*private static final class FluidCapture implements VertexConsumer {
+    *///?}
         //? if >=26.3 {
         /*// 26.3 added a third UV channel (item glint); ray-traced captures ignore it.
         @Override public VertexConsumer setUv3(float u, float v) { return this; }
@@ -959,10 +1012,12 @@ final class RtTerrainMesher {
             n = 0;
         }
 
+        //? if <26.4 {
         @Override
         public VertexConsumer getBuilder(ChunkSectionLayer layer) {
             return this; // one capturing builder regardless of the fluid's render layer
         }
+        //?}
 
         @Override
         public void addVertex(float x, float y, float z, int color, float u, float v,

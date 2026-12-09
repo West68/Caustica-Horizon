@@ -290,13 +290,31 @@ public abstract class GameRendererMixin {
 	}
 
 	// The hand pass: honour an active overlay redirect when its render pass is opened.
-	@WrapOperation(method = "renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lcom/mojang/blaze3d/textures/GpuTextureView;)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/blaze3d/systems/RenderPass;"))
+*///?}
+//? if =26.3 {
+/*	@WrapOperation(method = "renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lcom/mojang/blaze3d/textures/GpuTextureView;)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/blaze3d/systems/RenderPass;"))
 	private com.mojang.blaze3d.systems.RenderPass caustica$handPassTarget(com.mojang.blaze3d.systems.CommandEncoder encoder,
 			java.util.function.Supplier<String> label, com.mojang.blaze3d.textures.GpuTextureView color,
 			java.util.Optional<?> clearColor, com.mojang.blaze3d.textures.GpuTextureView depth,
 			java.util.OptionalDouble clearDepth, Operation<com.mojang.blaze3d.systems.RenderPass> original) {
 		return original.call(encoder, label, RtUiOverlay.redirectColor(color), clearColor, RtUiOverlay.redirectDepth(depth), clearDepth);
 	}
+*///?} else if >=26.4 {
+/*	@WrapOperation(method = "renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lcom/mojang/blaze3d/textures/GpuTextureView;)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/blaze3d/textures/GpuTextureView;[Lcom/mojang/blaze3d/textures/GpuTextureView;)Lcom/mojang/blaze3d/systems/RenderPass;"))
+	private com.mojang.blaze3d.systems.RenderPass caustica$handPassTarget(com.mojang.blaze3d.systems.CommandEncoder encoder,
+			java.util.function.Supplier<String> label, com.mojang.renderpearl.api.pipeline.RenderPassLayout layout,
+			com.mojang.blaze3d.textures.GpuTextureView color, com.mojang.blaze3d.textures.GpuTextureView[] extra,
+			Operation<com.mojang.blaze3d.systems.RenderPass> original) {
+		com.mojang.blaze3d.textures.GpuTextureView[] redirectedExtra = extra;
+		if (extra != null && extra.length > 0) {
+			redirectedExtra = extra.clone();
+			redirectedExtra[0] = RtUiOverlay.redirectDepth(extra[0]);
+		}
+		return original.call(encoder, label, layout, RtUiOverlay.redirectColor(color), redirectedExtra);
+	}
+*///?}
+//? if >=26.3 {
+/*
 
     @ModifyArg(method="renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lcom/mojang/blaze3d/textures/GpuTextureView;)V",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/FirstPersonHandsAndItemsRenderer;submitHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/level/FirstPersonHandsAndItemsRenderState;)V"),index=2)
     private SubmitNodeCollector ce$captureHand(SubmitNodeCollector collector){return RtFirstPerson.collector(collector);}
@@ -315,7 +333,9 @@ public abstract class GameRendererMixin {
         RtComposite.INSTANCE.captureStreamlineBeforeUi(this.mainRenderTarget);
 	}
 
-	@WrapOperation(method = "render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/blaze3d/systems/RenderPass;"))
+*///?}
+//? if =26.3 {
+/*	@WrapOperation(method = "render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/blaze3d/systems/RenderPass;"))
 	private com.mojang.blaze3d.systems.RenderPass caustica$redirectScreenEffectsToOverlay(com.mojang.blaze3d.systems.CommandEncoder encoder,
 			java.util.function.Supplier<String> label, com.mojang.blaze3d.textures.GpuTextureView color,
 			java.util.Optional<?> clearColor, com.mojang.blaze3d.textures.GpuTextureView depth,
@@ -329,6 +349,29 @@ public abstract class GameRendererMixin {
 			RtUiOverlay.endOutputRedirect();
 		}
 	}
+*///?} else if >=26.4 {
+/*	@WrapOperation(method = "render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/blaze3d/textures/GpuTextureView;[Lcom/mojang/blaze3d/textures/GpuTextureView;)Lcom/mojang/blaze3d/systems/RenderPass;"))
+	private com.mojang.blaze3d.systems.RenderPass caustica$redirectScreenEffectsToOverlay(com.mojang.blaze3d.systems.CommandEncoder encoder,
+			java.util.function.Supplier<String> label, com.mojang.renderpearl.api.pipeline.RenderPassLayout layout,
+			com.mojang.blaze3d.textures.GpuTextureView color, com.mojang.blaze3d.textures.GpuTextureView[] extra,
+			Operation<com.mojang.blaze3d.systems.RenderPass> original) {
+		if (!(RtUiOverlay.enabled() && RtComposite.INSTANCE.isHdrPresentActive()))
+			return original.call(encoder, label, layout, color, extra);
+		RtUiOverlay.beginOutputRedirect(this.mainRenderTarget);
+		try {
+			com.mojang.blaze3d.textures.GpuTextureView[] redirectedExtra = extra;
+			if (extra != null && extra.length > 0) {
+				redirectedExtra = extra.clone();
+				redirectedExtra[0] = RtUiOverlay.redirectDepth(extra[0]);
+			}
+			return original.call(encoder, label, layout, RtUiOverlay.redirectColor(color), redirectedExtra);
+		} finally {
+			RtUiOverlay.endOutputRedirect();
+		}
+	}
+*///?}
+//? if >=26.3 {
+/*
 
 	@Inject(method = "render()V",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/fog/FogRenderer;endFrame()V", shift = At.Shift.AFTER))

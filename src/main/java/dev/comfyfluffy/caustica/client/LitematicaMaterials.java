@@ -52,11 +52,16 @@ final class LitematicaMaterials {
                     Identifier.fromNamespaceAndPath("caustica","litematica_pbr"),Identifier.fromNamespaceAndPath("caustica","litematica_pbr"),
                     p.getShaderDefines(),groups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
                     p.isCull(),p.getVertexFormatBindings(),p.getPrimitiveTopology(),p.getSortKey());
-            //?} else {
+            //?} else if =26.3 {
             /*super(Identifier.fromNamespaceAndPath("caustica","schematic/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
                     java.util.Map.of(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX,Identifier.fromNamespaceAndPath("caustica","litematica_pbr"),com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT,Identifier.fromNamespaceAndPath("caustica","litematica_pbr")),
                     p.getShaderDefines(),groups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
                     p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.renderpearl.api.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize(),p.getSortKey());
+            *///?} else {
+            /*super(Identifier.fromNamespaceAndPath("caustica","schematic/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
+                    java.util.Map.of(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX,Identifier.fromNamespaceAndPath("caustica","litematica_pbr"),com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT,Identifier.fromNamespaceAndPath("caustica","litematica_pbr")),
+                    p.getShaderDefines(),groups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
+                    p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.blaze3d.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize());
             *///?}
         }
         private static List<BindGroupLayout> groups(RenderPipeline p) {
@@ -71,11 +76,16 @@ final class LitematicaMaterials {
                     p.getVertexShader(),p.getFragmentShader(),p.getShaderDefines(),p.getBindGroupLayouts(),
                     SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),p.isCull(),
                     p.getVertexFormatBindings(),p.getPrimitiveTopology(),p.getSortKey());
-            //?} else {
+            //?} else if =26.3 {
             /*super(Identifier.fromNamespaceAndPath("caustica","schematic_overlay/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
                     p.getShaders(),p.getShaderDefines(),p.getBindGroupLayouts(),
                     SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
                     p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.renderpearl.api.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize(),p.getSortKey());
+            *///?} else {
+            /*super(Identifier.fromNamespaceAndPath("caustica","schematic_overlay/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
+                    p.getShaders(),p.getShaderDefines(),p.getBindGroupLayouts(),
+                    SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
+                    p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.blaze3d.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize());
             *///?}
         }
     }
@@ -91,11 +101,16 @@ final class LitematicaMaterials {
                     p.getVertexShader(),Identifier.fromNamespaceAndPath("caustica","schematic_overlay_depth"),p.getShaderDefines(),
                     depthGroups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),p.isCull(),
                     p.getVertexFormatBindings(),p.getPrimitiveTopology(),p.getSortKey());
-            //?} else {
+            //?} else if =26.3 {
             /*super(Identifier.fromNamespaceAndPath("caustica","schematic_overlay_depth/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
                     java.util.Map.of(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX,p.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX),com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT,Identifier.fromNamespaceAndPath("caustica","schematic_overlay_depth")),
                     depthDefines(p),depthGroups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
                     p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.renderpearl.api.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize(),p.getSortKey());
+            *///?} else {
+            /*super(Identifier.fromNamespaceAndPath("caustica","schematic_overlay_depth/"+p.getLocation().getNamespace()+"/"+p.getLocation().getPath()),
+                    java.util.Map.of(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX,p.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX),com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT,Identifier.fromNamespaceAndPath("caustica","schematic_overlay_depth")),
+                    depthDefines(p),depthGroups(p),SchematicOverlayState.colors(p.getColorTargetStates()),p.getDepthStencilState(),p.getPolygonMode(),
+                    p.isCull(),p.getVertexFormatBindings().toArray(new com.mojang.blaze3d.vertex.VertexFormat[0]),p.getPrimitiveTopology(),p.pushConstantSize());
             *///?}
         }
         private static List<BindGroupLayout> depthGroups(RenderPipeline p) {
@@ -241,7 +256,11 @@ final class LitematicaMaterials {
             .withVertexShader("core/screenquad")
             .withFragmentShader(Identifier.fromNamespaceAndPath("caustica","rt_depth_fill"))
             .withBindGroupLayout(DEPTH_FILL_LAYOUT)
+            //? if <26.4 {
             .withColorTargetState(new ColorTargetState(Optional.empty(),GpuFormat.RGBA8_UNORM,ColorTargetState.WRITE_NONE))
+            //?} else {
+            /*.withColorTargetState(new ColorTargetState(Optional.empty(),ColorTargetState.WRITE_NONE))
+            *///?}
             .withDepthStencilState(new DepthStencilState(com.mojang.blaze3d.platform.CompareOp.ALWAYS_PASS,true))
             .withPrimitiveTopology(com.mojang.blaze3d.PrimitiveTopology.TRIANGLES)
             .build();
@@ -256,8 +275,14 @@ final class LitematicaMaterials {
             depthFillView=RenderSystem.getDevice().createTextureView(texture);depthFillTexture=texture;
         }
         var enc=RenderSystem.getDevice().createCommandEncoder();
+        //? if <26.4 {
         try(RenderPass pass=enc.createRenderPass(()->"Caustica RT depth fill",target.getColorTextureView(),Optional.empty(),
                 depthFillView,java.util.OptionalDouble.empty())) {
+        //?} else {
+        /*try(RenderPass pass=enc.createRenderPass(()->"Caustica RT depth fill",
+                net.minecraft.client.renderer.RenderPassLayouts.COLOR_DEPTH,target.getColorTextureView(),Optional.empty(),
+                depthFillView,java.util.OptionalDouble.empty())) {
+        *///?}
             pass.setPipeline(DEPTH_FILL);
             RenderSystem.bindDefaultUniforms(pass);
             pass.bindTexture("CeDepth",depth,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));

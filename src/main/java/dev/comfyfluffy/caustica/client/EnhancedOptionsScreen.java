@@ -114,7 +114,11 @@ public final class EnhancedOptionsScreen extends OptionsSubScreen {
         };
         boolean resettable = !row.settings().isEmpty();
         button.active = resettable && !row.isDefault();
+        //? if <26.4 {
         button.visible = resettable;
+        //?} else {
+        /*button.setVisible(resettable);
+        *///?}
         if (resettable) {
             resetButtons.put(button, row);
             button.setTooltip(Tooltip.create(Component.translatable("caustica.enhanced.reset.tooltip")));

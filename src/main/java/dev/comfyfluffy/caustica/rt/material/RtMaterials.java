@@ -2,7 +2,13 @@ package dev.comfyfluffy.caustica.rt.material;
 
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+//? if <26.4 {
 import net.minecraft.world.level.block.SoundType;
+//?} else {
+/*import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
+*///?}
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Set;
@@ -55,7 +61,11 @@ public final class RtMaterials {
      * the translucent dielectric like stained glass: alpha becomes slab tint, the centre stays clear.
      */
     public static boolean clearGlass(BlockState state) {
+        //? if <26.4 {
         if(state==null || state.getSoundType()!=SoundType.GLASS)return false;
+        //?} else {
+        /*if(state==null || state.getSounds().orElse(null)!=BlockSoundSets.GLASS)return false;
+        *///?}
         String path=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
         return path.endsWith("glass") || path.endsWith("glass_pane");
     }
@@ -95,7 +105,12 @@ public final class RtMaterials {
         };
     }
     public static boolean refractive(BlockState state,boolean translucent) {
-        return translucent && state!=null && (state.getSoundType()==SoundType.GLASS
+        //? if <26.4 {
+        boolean isGlass = state!=null && state.getSoundType()==SoundType.GLASS;
+        //?} else {
+        /*boolean isGlass = state!=null && state.getSounds().orElse(null)==BlockSoundSets.GLASS;
+        *///?}
+        return translucent && state!=null && (isGlass
             || state.is(Blocks.ICE) || state.is(Blocks.FROSTED_ICE)
             || state.is(Blocks.SLIME_BLOCK) || state.is(Blocks.HONEY_BLOCK));
     }
@@ -122,9 +137,15 @@ public final class RtMaterials {
     /** Stable, finite heuristic profile used as part of a compiled material key. */
     public static Profile profile(BlockState state) {
         if (state == null) return Profile.DEFAULT;
+        //? if <26.4 {
         SoundType sound = state.getSoundType();
         if (isMetal(sound)) return Profile.METAL;
         if (sound == SoundType.GLASS) return Profile.GLASS;
+        //?} else {
+        /*ResourceKey<BlockSoundSet> sound = state.getSounds().orElse(null);
+        if (isMetal(sound)) return Profile.METAL;
+        if (sound == BlockSoundSets.GLASS) return Profile.GLASS;
+        *///?}
         if (SMOOTH.contains(state.getBlock())) return Profile.SMOOTH;
         return Profile.DEFAULT;
     }
@@ -134,9 +155,17 @@ public final class RtMaterials {
         return profile(state).metalness();
     }
 
+    //? if <26.4 {
     private static boolean isMetal(SoundType sound) {
         return sound == SoundType.METAL || sound == SoundType.COPPER
                 || sound == SoundType.NETHERITE_BLOCK || sound == SoundType.ANVIL
                 || sound == SoundType.CHAIN;
     }
+    //?} else {
+    /*private static boolean isMetal(ResourceKey<BlockSoundSet> sound) {
+        return sound == BlockSoundSets.METAL || sound == BlockSoundSets.COPPER
+                || sound == BlockSoundSets.NETHERITE_BLOCK || sound == BlockSoundSets.ANVIL
+                || sound == BlockSoundSets.CHAIN;
+    }
+    *///?}
 }

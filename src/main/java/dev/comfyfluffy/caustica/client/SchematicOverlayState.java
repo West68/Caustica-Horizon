@@ -7,8 +7,13 @@ import java.util.Optional;
 public final class SchematicOverlayState {
     public static ColorTargetState[] colors(ColorTargetState[] source) {
         ColorTargetState[] result=new ColorTargetState[source.length];
+        //? if <26.4 {
         for(int i=0;i<source.length;i++)result[i]=new ColorTargetState(
                 Optional.of(BlendFunction.TRANSLUCENT),source[i].format(),ColorTargetState.WRITE_ALL);
+        //?} else {
+        /*for(int i=0;i<source.length;i++)result[i]=new ColorTargetState(
+                Optional.of(BlendFunction.TRANSLUCENT),ColorTargetState.WRITE_ALL);
+        *///?}
         return result;
     }
     //? if >=26.3 {

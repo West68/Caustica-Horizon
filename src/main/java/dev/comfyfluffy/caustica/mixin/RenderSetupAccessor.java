@@ -25,6 +25,16 @@ public interface RenderSetupAccessor {
     @Accessor("textureTransform")
     net.minecraft.client.renderer.rendertype.TextureTransform caustica$textureTransform();
 
+    //? if <26.4 {
     @Accessor("pipeline")
     RenderPipeline caustica$pipeline();
+    //?} else {
+    /*@Accessor("pipelineProvider")
+    java.util.function.Function<net.minecraft.client.renderer.oit.OitStage, RenderPipeline> caustica$pipelineProvider();
+
+    default RenderPipeline caustica$pipeline() {
+        var provider = caustica$pipelineProvider();
+        return provider != null ? provider.apply(net.minecraft.client.renderer.oit.OitStage.ACCUMULATE) : null;
+    }
+    *///?}
 }

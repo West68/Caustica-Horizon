@@ -151,7 +151,7 @@ final class RtDebugLinesFeature implements RtOverlayFeature {
         borderWall(false, maxZ, minX, maxX, cam, y0, y1);
         float fade = (float) (1.0 - nearest / BORDER_RANGE);
         endGroup((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f,
-                Mth.clamp(0.25f + 0.75f * fade * fade, 0f, 1f));
+                Math.clamp(0.25f + 0.75f * fade * fade, 0f, 1f));
     }
 
     /** A 2-block grid on one border plane, limited to the part near the camera. */

@@ -1062,11 +1062,17 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                            int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
                            MeshView mesh, ItemStackRenderState.FoilType foilType) {
-    //?} else {
+    //?} else if =26.3 {
     /*public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                            int overlayCoords, int outlineColor, int[] tintLayers,
                            net.minecraft.client.resources.model.geometry.ItemQuads itemQuads,
                            MeshView mesh, ItemStackRenderState.FoilType foilType) {
+        List<BakedQuad> quads = itemQuads.all();
+    *///?} else {
+    /*public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
+                           int overlayCoords, int outlineColor, int[] tintLayers,
+                           net.minecraft.client.resources.model.geometry.ItemQuads itemQuads,
+                           Mesh mesh, ItemStackRenderState.FoilType foilType) {
         List<BakedQuad> quads = itemQuads.all();
     *///?}
         if (probeHand && RtFirstPerson.probe()) probeItem++;

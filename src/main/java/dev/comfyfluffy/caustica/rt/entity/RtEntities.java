@@ -1373,6 +1373,7 @@ public final class RtEntities {
     // Dragon breath glows in vanilla's End lightmap; keep it readable in the path-traced End.
     private static final float DRAGON_BREATH_GLOW=.35f;
     private static final java.util.Map<Class<?>,Boolean> SELF_LIT_PARTICLES=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<Class<?>,Boolean> VOLUMETRIC_PARTICLES=new java.util.concurrent.ConcurrentHashMap<>();
     /** True when the particle class overrides Particle.getLightCoords (vanilla's self-lit particles). */
     private static boolean selfLitParticle(Class<?> type) {
         return SELF_LIT_PARTICLES.computeIfAbsent(type,t->{
@@ -1382,6 +1383,24 @@ public final class RtEntities {
                             && m.getName().equals("getLightCoords"))return true;
             }
             return false;
+        });
+    }
+    /** 区分烟雾/云雾等体积散射粒子与硬表面碎屑粒子，避免误伤方块/物品碎屑。 */
+    private static boolean volumetricParticle(Class<?> type) {
+        return VOLUMETRIC_PARTICLES.computeIfAbsent(type,t->{
+            if(net.minecraft.client.particle.CampfireSmokeParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.BaseAshSmokeParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.ExplodeParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.HugeExplosionParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.PlayerCloudParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.SnowflakeParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.SquidInkParticle.class.isAssignableFrom(t)
+                    || net.minecraft.client.particle.DustParticleBase.class.isAssignableFrom(t)) {
+                return true;
+            }
+            String name=t.getSimpleName();
+            return name.contains("Smoke") || name.contains("Cloud") || name.contains("Plume")
+                    || name.contains("Gas") || name.contains("Gust");
         });
     }
 
@@ -1470,7 +1489,9 @@ public final class RtEntities {
                     int vb = capture.verts.size(), ib = capture.idx.size();
                     int ub = capture.uvList.size(), prb = capture.prim.size(), abb = capture.alphaBuckets.size();
                     int vertBefore = vb / 3;
-                    particleCapture.rainStyle(p instanceof net.minecraft.client.particle.WaterDropParticle);
+                    boolean rain=p instanceof net.minecraft.client.particle.WaterDropParticle;
+                    particleCapture.rainStyle(rain);
+                    particleCapture.volumetricStyle(!rain && volumetricParticle(p.getClass()));
                     boolean breath=p instanceof net.minecraft.client.particle.DragonBreathParticle;
                     if(breath || selfLitParticle(p.getClass())) {
                         var box=p.getBoundingBox();
@@ -1521,6 +1542,7 @@ public final class RtEntities {
         }
         dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.particleLoopDone(particlesCaptured, particleLimit, build.full());
         particleCapture.rainStyle(false);
+        particleCapture.volumetricStyle(false);
         particleCapture.selfLight(false,0,0f);
         dev.comfyfluffy.caustica.rt.RtSnowDiagnostics.end(camPos.x, camPos.y, camPos.z, viewRotation);
         billboardParticlesCaptured=particlesCaptured;

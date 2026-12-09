@@ -70,7 +70,11 @@ final class RtFluidMesher {
     }
 
     private static boolean isNeighborSameFluid(FluidState fluidState, FluidState neighborFluidState) {
+        //? if <26.4 {
         return neighborFluidState.getType().isSame(fluidState.getType());
+        //?} else {
+        /*return neighborFluidState.getType() == fluidState.getType();
+        *///?}
     }
 
     /** Unchanged from vanilla: does THIS cell's own block state (a waterlogged partial block sharing
@@ -108,8 +112,13 @@ final class RtFluidMesher {
         return Shapes.blockOccludes(faceShape, neighborShape, towardNeighbor);
     }
 
+    //? if <26.4 {
     static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
                           FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState) {
+    //?} else {
+    /*static void tesselate(BlockAndTintGetter level, BlockPos pos, VertexConsumer builder,
+                          FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState) {
+    *///?}
         BlockPos posDown = pos.below();
         BlockState blockStateDown = level.getBlockState(posDown);
         FluidState fluidStateDown = blockStateDown.getFluidState();
@@ -135,7 +144,9 @@ final class RtFluidMesher {
         }
 
         FluidModel model = fluidModels.get(fluidState);
+        //? if <26.4 {
         var builder = output.getBuilder(model.layer());
+        //?}
         BlockTintSource tintSource = model.tintSource();
         int tintColor = tintSource != null ? tintSource.colorInWorld(blockState, level, pos) : -1;
         Fluid type = fluidState.getType();
@@ -362,12 +373,20 @@ final class RtFluidMesher {
      *  or glass-like ceiling — see the class doc's third bullet. */
     private static float getHeight(BlockAndTintGetter level, Fluid fluidType, BlockPos pos, BlockState state,
                                    FluidState fluidState) {
+        //? if <26.4 {
         if (!fluidType.isSame(fluidState.getType())) {
+        //?} else {
+        /*if (fluidType != fluidState.getType()) {
+        *///?}
             return !state.isSolid() ? 0.0F : -1.0F;
         }
         BlockPos abovePos = pos.above();
         BlockState aboveState = level.getBlockState(abovePos);
+        //? if <26.4 {
         if (fluidType.isSame(aboveState.getFluidState().getType())) {
+        //?} else {
+        /*if (fluidType == aboveState.getFluidState().getType()) {
+        *///?}
             return 1.0F;
         }
         if (neighborOccludesFace(level, abovePos, aboveState, Direction.UP, 1.0F)) {

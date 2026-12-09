@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.client;
 
+//? if <26.4 {
 import com.mojang.blaze3d.opengl.GlTexture;
+//?}
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
@@ -94,9 +96,11 @@ public final class ExtVkBridge {
             return;
         }
         cameraCaptured = false;
+        //? if <26.4 {
         if (target.getColorTexture() instanceof GlTexture texture) {
             ExtVk.render(INVERSE_VALUES, cameraX, cameraY, cameraZ, texture.glId(), target.width, target.height);
         }
+        //?}
     }
 
     public static void stop() {

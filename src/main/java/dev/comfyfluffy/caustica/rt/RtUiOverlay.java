@@ -49,8 +49,13 @@ public final class RtUiOverlay {
             .withVertexShader("core/screenquad")
             .withFragmentShader("core/blit_screen")
             .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+            //? if <26.4 {
             .withColorTargetState(new ColorTargetState(
                     Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+            //?} else {
+            /*.withColorTargetState(new ColorTargetState(
+                    Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), ColorTargetState.WRITE_COLOR))
+            *///?}
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .build();
 
@@ -227,7 +232,12 @@ public final class RtUiOverlay {
             return;
         }
         CommandEncoder enc = RenderSystem.getDevice().createCommandEncoder();
+        //? if <26.4 {
         try (RenderPass pass = enc.createRenderPass(() -> "UI overlay composite", main.getColorTextureView(), Optional.empty())) {
+        //?} else {
+        /*try (RenderPass pass = enc.createRenderPass(() -> "UI overlay composite",
+                net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, main.getColorTextureView(), Optional.empty())) {
+        *///?}
             pass.setPipeline(COMPOSITE_PIPELINE);
             RenderSystem.bindDefaultUniforms(pass);
             pass.bindTexture("InSampler", overlay.getColorTextureView(),

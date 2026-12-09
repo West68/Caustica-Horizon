@@ -760,8 +760,13 @@ public final class RtComposite {
     /** Vulkan image-view of the vanilla celestials atlas (sun + moon-phase sprites), or 0 if unavailable. */
     private static long celestialsAtlasView() {
         try {
+            //? if <26.4 {
             GpuTextureView view = Minecraft.getInstance().getAtlasManager()
                     .getAtlasOrThrow(AtlasIds.CELESTIALS).getTextureView();
+            //?} else {
+            /*GpuTextureView view = Minecraft.getInstance().getAtlasManager()
+                    .getAtlasOrThrow(AtlasIds.CELESTIALS).getTexture().textureView();
+            *///?}
             return vkImageView(view);
         } catch (Exception e) {
             return 0L;
@@ -1528,7 +1533,7 @@ public final class RtComposite {
                 if (progresses == null || progresses.isEmpty()) {
                     continue;
                 }
-                int stage = Mth.clamp(progresses.last().getProgress(), 0, 9);
+                int stage = Math.clamp(progresses.last().getProgress(), 0, 9);
                 BlockPos pos = BlockPos.of(entry.getLongKey());
                 int slot = RtEntityTextures.INSTANCE.slotFor(ModelBakery.DESTROY_TYPES.get(stage));
                 result[count++] = new BreakEntry(new Int4(
@@ -1881,8 +1886,13 @@ public final class RtComposite {
     }
 
     private static long blockAlbedoAtlasView() {
+        //? if <26.4 {
         GpuTextureView view = Minecraft.getInstance().getTextureManager()
                 .getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+        //?} else {
+        /*GpuTextureView view = Minecraft.getInstance().getTextureManager()
+                .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
+        *///?}
         return vkImageView(view);
     }
 
@@ -2510,7 +2520,11 @@ public final class RtComposite {
                 ambient = Math.min(1f, ambient + sky);
             }
             float far = mc.options.getEffectiveRenderDistance() * 16f;
+            //? if <26.4 {
             if (camera.getFluidInCamera() == net.minecraft.world.level.material.FogType.POWDER_SNOW) {
+            //?} else {
+            /*if (camera.getFogType() == net.minecraft.world.level.material.FogType.POWDER_SNOW) {
+            *///?}
                 boolean spectator = mc.player != null && mc.player.isSpectator();
                 end = spectator ? far * 0.5f : 2f;
                 white = 1f;

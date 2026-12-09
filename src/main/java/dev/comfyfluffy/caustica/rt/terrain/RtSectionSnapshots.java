@@ -125,7 +125,11 @@ final class RtSectionSnapshots {
             this.sections = sections;
             this.cardinalLighting = level.cardinalLighting();
             this.lightEngine = level.getLightEngine();
+            //? if <26.4 {
             this.debug = level.isDebug();
+            //?} else {
+            /*this.debug = false;
+            *///?}
         }
 
         @Override
@@ -134,6 +138,7 @@ final class RtSectionSnapshots {
             int x = pos.getX();
             int y = pos.getY();
             int z = pos.getZ();
+            //? if <26.4 {
             if (debug) {
                 BlockState state = null;
                 if (y == 60) {
@@ -144,6 +149,7 @@ final class RtSectionSnapshots {
                 }
                 return state == null ? Blocks.AIR.defaultBlockState() : state;
             }
+            //?}
             int index = (SectionPos.blockToSectionCoord(x) - minSectionX)
                     + (SectionPos.blockToSectionCoord(y) - minSectionY) * 3
                     + (SectionPos.blockToSectionCoord(z) - minSectionZ) * 9;

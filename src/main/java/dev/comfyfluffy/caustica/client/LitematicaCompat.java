@@ -112,11 +112,24 @@ public final class LitematicaCompat {
             RtUiOverlay.endOutputRedirect();
             drawingBlockEntities = false;
         }
-        //?} else {
+        //?} else if =26.3 {
         /*// 26.3: the caller owns the render pass, so open it straight on the overlay target.
         try (var frame = mc.gameRenderer.featureRenderDispatcher().prepareFrame(nodes);
              RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                      () -> "Caustica Litematica block entities", target.getColorTextureView(), Optional.empty(),
+                     target.getDepthTextureView(), java.util.OptionalDouble.empty())) {
+            RenderSystem.bindDefaultUniforms(pass);
+            frame.executeSolid(pass);
+            frame.executeTranslucent(pass);
+            frame.executeTranslucentAfterTerrain(pass);
+        } finally {
+            drawingBlockEntities = false;
+        }
+        *///?} else {
+        /*try (var frame = mc.gameRenderer.featureRenderDispatcher().prepareFrame(nodes);
+             RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                     () -> "Caustica Litematica block entities",
+                     net.minecraft.client.renderer.RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(), Optional.empty(),
                      target.getDepthTextureView(), java.util.OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             frame.executeSolid(pass);
