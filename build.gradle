@@ -143,10 +143,9 @@ abstract class CompileShaders extends DefaultTask {
 		def compileOneSlang = { File src, File spv, List<String> extra ->
 			execOps.exec {
 				// With -PcausticaShaderDebug=true: embed Slang source and line mappings for RenderDoc/Nsight.
-				// Optional source-preserving PT compiler experiment. Keep ordinary builds on the
-				// known baseline until an in-game A/B establishes a repeatable GPU-time benefit.
-				def speedOpt = rtShaderO2.get() && src.name in ["world.rgen.slang", "world.rchit.slang"]
-						? ["-O2"] : []
+				// Source-preserving Slang -O2 optimization (verified with spirv-val across all .slang targets).
+				// Can still be toggled off via -PcausticaRtShaderO2=false for A/B testing.
+				def speedOpt = rtShaderO2.get() ? ["-O2"] : []
 				commandLine([slangc.get(), src.absolutePath, "-target", "spirv",
 						"-profile", "spirv_1_5", "-matrix-layout-column-major",
 						"-warnings-as-errors", "all", "-warnings-disable", "41012"] + (shaderDebug.get() ? ["-g"] : []) + speedOpt + extra
@@ -214,7 +213,7 @@ def compileShaders = tasks.register("compileShaders", CompileShaders) {
 	glslang = resolveVulkanTool("glslangValidator")
 	spirvVal = resolveVulkanTool("spirv-val")
 	slangc = resolveVulkanTool("slangc")
-	rtShaderO2 = providers.gradleProperty("causticaRtShaderO2").map { it.toBoolean() }.orElse(false)
+	rtShaderO2 = providers.gradleProperty("causticaRtShaderO2").map { it.toBoolean() }.orElse(true)
 	// Source-level debug info (-g) embeds the full shader source, comments included, in every .spv.
 	// Off for normal/release builds; pass -PcausticaShaderDebug=true for RenderDoc/Nsight source debugging.
 	shaderDebug = providers.gradleProperty("causticaShaderDebug").map { it.toBoolean() }.orElse(false)

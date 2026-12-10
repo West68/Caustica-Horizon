@@ -9,7 +9,7 @@ This fork is based on Caustica 0.1.1 and does not include upstream changes made 
 
 ## What this fork adds
 
-- **Multi-version support (3.2.0-alpha.8)**: Stonecutter build targeting **Minecraft 26.2, 26.3, and 26.4**
+- **Multi-version support (3.2.0-alpha.9)**: Stonecutter build targeting **Minecraft 26.2, 26.3, and 26.4**
   (native Vulkan default release), alongside an offline **Forge 1.20.1** port (`ports/forge-1.20.1`).
 - **Distant Horizons 3.3 / 3.4 support**: far LODs are traced as hardware AABB geometry, with per-block PBR materials,
   block-light glow, metal/emissive classes, rain wetness, memory guards, and early path termination for distant hits.
@@ -61,7 +61,7 @@ NVIDIA SDK components are not covered by the LGPL.
 Caustica Horizon（原名 Caustica Enhanced，因与他人项目重名而改名）是 ComfyFluffy 的 [Caustica](https://github.com/ComfyFluffy/Caustica) 的增强分支，作者 **Ruiwen68**。
 它基于 Caustica 0.1.1，为 Minecraft **26.2 / 26.3 / 26.4**（含默认 Vulkan 正式版，另提供 **Forge 1.20.1** 移植版）提供 Vulkan 硬件路径追踪。
 
-主要新增（截至 `3.2.0-alpha.8`）：
+主要新增（截至 `3.2.0-alpha.9`）：
 
 - Stonecutter 多版本支持：原生适配 Minecraft 26.2 / 26.3 / 26.4（Vulkan 默认正式版）及 Forge 1.20.1 分支
 - 遥远地平线（Distant Horizons 3.3 / 3.4）LOD 光追，远景方块带 PBR 材质、自发光、雨天湿润与防泄漏保护

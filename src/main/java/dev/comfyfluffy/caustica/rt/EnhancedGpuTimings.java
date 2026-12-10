@@ -45,11 +45,14 @@ public final class EnhancedGpuTimings {
     public static final int P_AFTER_UI = 9;
     public static final int P_AFTER_BLIT = 10;
     public static final int P_PRESENT_END = 11;
-    public static final int POINTS = 12;
+    // Sub-pass marks inside P_BEFORE_TRACE..P_AFTER_TRACE (appended so legacy numeric indices stay intact).
+    public static final int P_AFTER_SKY_LUT = 12;
+    public static final int P_AFTER_RC = 13;
+    public static final int POINTS = 14;
 
     // Spans are the difference between consecutive marks.
     public static final int S_SCENE = 0;          // frame start -> before trace: entity/TLAS preparation
-    public static final int S_TRACE = 1;          // path tracing
+    public static final int S_TRACE = 1;          // path tracing (skyLut + rc + mainTrace)
     public static final int S_RR = 2;             // DLSS-RR, or the fallback upscale
     public static final int S_EXPOSURE = 3;
     public static final int S_DISPLAY = 4;
@@ -59,7 +62,10 @@ public final class EnhancedGpuTimings {
     public static final int S_UI = 8;             // -> after UI composite
     public static final int S_BLIT = 9;           // -> after Y-flipped blit
     public static final int S_PRESENT_TAIL = 10;  // -> present command buffer end
-    public static final int SPANS = 11;
+    public static final int S_SKY_LUT = 11;       // before trace -> after sky LUT
+    public static final int S_RC = 12;            // after sky LUT -> after radiance cache update/resolve
+    public static final int S_MAIN_TRACE = 13;    // after radiance cache -> after main world trace
+    public static final int SPANS = 14;
 
     private static final int SLOTS = 24;
 
@@ -125,7 +131,7 @@ public final class EnhancedGpuTimings {
 
     public static String endBenchmarkWindow() {
         benchmark.end();
-        String[] names={"scene","pt","rrOrUpscale","exposure","display","copy","composite","hudless","ui","yflip","presentTail"};
+        String[] names={"scene","pt","rrOrUpscale","exposure","display","copy","composite","hudless","ui","yflip","presentTail","skyLut","rc","mainTrace"};
         StringBuilder text=new StringBuilder("scope=mean of completed GPU timestamp samples for this measurement; unresolved tail excluded; composite includes its subspans; generated-frame GPU time unavailable\n");
         for(int i=0;i<SPANS;i++)text.append(names[i]).append("MeanMs=").append(benchmark.mean(i)).append(" samples=").append(benchmark.count(i)).append('\n');
         return text.toString();
@@ -280,6 +286,9 @@ public final class EnhancedGpuTimings {
             }
             applySpan(S_SCENE, time, ready, P_FRAME_START, P_BEFORE_TRACE);
             applySpan(S_TRACE, time, ready, P_BEFORE_TRACE, P_AFTER_TRACE);
+            applySpan(S_SKY_LUT, time, ready, P_BEFORE_TRACE, P_AFTER_SKY_LUT);
+            applySpan(S_RC, time, ready, P_AFTER_SKY_LUT, P_AFTER_RC);
+            applySpan(S_MAIN_TRACE, time, ready, P_AFTER_RC, P_AFTER_TRACE);
             applySpan(S_RR, time, ready, P_AFTER_TRACE, P_AFTER_RR);
             applySpan(S_EXPOSURE, time, ready, P_AFTER_RR, P_AFTER_EXPOSURE);
             applySpan(S_DISPLAY, time, ready, P_AFTER_EXPOSURE, P_AFTER_DISPLAY);
@@ -384,6 +393,9 @@ public final class EnhancedGpuTimings {
             sb.append(" bits=").append(validBits);
             appendSpan(sb, "scene", S_SCENE);
             appendSpan(sb, "pt", S_TRACE);
+            appendSpan(sb, "skyLut", S_SKY_LUT);
+            appendSpan(sb, "rc", S_RC);
+            appendSpan(sb, "mainTrace", S_MAIN_TRACE);
             appendSpan(sb, "rrOrUpscale", S_RR);
             appendSpan(sb, "exposure", S_EXPOSURE);
             appendSpan(sb, "display", S_DISPLAY);

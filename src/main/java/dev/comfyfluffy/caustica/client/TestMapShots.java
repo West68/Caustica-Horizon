@@ -66,9 +66,9 @@ final class TestMapShots {
     /** Before a shot films: its own sun tilt, or the player's. */
     static void applySun(String name) {
         var tilt = dev.comfyfluffy.caustica.CausticaConfig.Rt.Composite.SUN_NOON_SOUTH_TILT;
-        if (savedTilt == null) savedTilt = tilt.value();
+        if (savedTilt == null) savedTilt = (float) Math.toDegrees(tilt.value());
         Float deg = SUN_TILT.get(name);
-        tilt.set(deg != null ? (float) Math.toRadians(deg) : savedTilt);
+        tilt.set(deg != null ? deg : savedTilt);
     }
 
     /** After filming (or an abort): the player's sun tilt again. */

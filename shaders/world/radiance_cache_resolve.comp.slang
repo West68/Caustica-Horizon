@@ -31,8 +31,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (entries[i] == 0u) return;
     uint count = accum[b + 3u];
-    float4 r = resolved[i];
     if (count > 0u) {
+        float4 r = resolved[i];
         float3 sample = float3(accum[b], accum[b + 1u], accum[b + 2u]) / (RC_RADIANCE_SCALE * float(count));
         float frames = min(r.w + 1.0, float(rp.maxFrames));
         r.xyz = r.w > 0.0 ? lerp(r.xyz, sample, 1.0 / frames) : sample;

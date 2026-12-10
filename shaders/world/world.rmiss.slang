@@ -313,7 +313,6 @@ void main(inout Payload payload) {
         return;
     }
     ConstPtr<WorldPush> worldPushPtr = ConstPtr<WorldPush>(pc.worldPushAddr);
-    endNebulaGain = (lookSwitches(worldPushPtr[0].torchControl.w) & LOOK_SWITCH_NO_END_NEBULA) != 0u ? 0.0 : 1.0;
     float3 dir = normalize(WorldRayDirection());
     // Diffuse continuations integrate the sky over a cosine lobe: the per-frame LUT (same miss shader,
     // evaluated per texel) replaces the per-ray atmosphere/cloud march. Camera, specular and refracted
@@ -328,11 +327,16 @@ void main(inout Payload payload) {
         payload.f0=float3(0,0,0);payload.flags=0;payload.roughMetal=packHalf2(float2(1,0));
         payload.emissionSss=0;payload.iorTransmission=packHalf2(float2(1,0));payload.rayCone=0;return;
     }
-    WorldPush worldPush = worldPushPtr[0];
-    if(worldPush.environment.x==1.0 || worldPush.environment.x==2.0) {
-        float skyTime=worldPush.environment.x==2.0?worldPush.waterParams.w*15.0/max(worldPush.dimensionControl.x,1.0):worldPush.waterParams.w;
-        payload.albedo=dimensionRadiance(dir,worldPush.environment.x,skyTime,worldPush.dimensionFog.xyz*worldPush.dimensionControl.y,worldPush.cloudNoiseAddr,(payload.flags & PAYLOAD_SHOW_CELESTIAL)!=0u,worldPush.visualLight.z,worldPush.visualLight.y);
-        if(worldPush.environment.x==2.0)payload.albedo*=worldPush.visualLight.w;
+    // Read individual fields on demand instead of copying the entire multi-hundred-byte WorldPush struct.
+    #define worldPush worldPushPtr[0]
+    float envDim = worldPush.environment.x;
+    if(envDim==1.0 || envDim==2.0) {
+        if (envDim == 2.0) {
+            endNebulaGain = (lookSwitches(worldPush.torchControl.w) & LOOK_SWITCH_NO_END_NEBULA) != 0u ? 0.0 : 1.0;
+        }
+        float skyTime=envDim==2.0?worldPush.waterParams.w*15.0/max(worldPush.dimensionControl.x,1.0):worldPush.waterParams.w;
+        payload.albedo=dimensionRadiance(dir,envDim,skyTime,worldPush.dimensionFog.xyz*worldPush.dimensionControl.y,worldPush.cloudNoiseAddr,(payload.flags & PAYLOAD_SHOW_CELESTIAL)!=0u,worldPush.visualLight.z,worldPush.visualLight.y);
+        if(envDim==2.0)payload.albedo*=worldPush.visualLight.w;
         payload.hitT=-1;payload.normal=float3(0,0,0);payload.motionPrev=float3(0,0,0);
         payload.f0=float3(0,0,0);payload.flags=0;payload.roughMetal=packHalf2(float2(1,0));
         payload.emissionSss=0;payload.iorTransmission=packHalf2(float2(1,0));payload.rayCone=0;return;
@@ -505,4 +509,5 @@ void main(inout Payload payload) {
     payload.emissionSss = packHalf2(float2(0.0, 0.0));
     payload.iorTransmission = packHalf2(float2(1.0, 0.0));
     payload.rayCone = 0u;
+    #undef worldPush
 }

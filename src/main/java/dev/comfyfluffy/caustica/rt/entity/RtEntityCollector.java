@@ -216,7 +216,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // and the explicitly ordered emblem layers become 2+. Otherwise the BVH can select white cloth.
         capture.currentOrder = pendingOrder + (isBannerPattern(renderType) ? 1 : 0);
         String passName = "";
-        if(renderType!=null){Object setup=((RenderTypeAccessor)renderType).caustica$state();String pass=((RenderSetupAccessor)setup).caustica$pipeline().getLocation().toString();passName=pass;if(pass.contains("water_mask")){pendingOrder=0;return;}if(pass.contains("eyes")||pass.contains("emissive")||pass.contains("glint")||pass.contains("energy_swirl"))capture.currentOrder++;}
+        if(renderType!=null){Object setup=((RenderTypeAccessor)renderType).caustica$state();RenderPipeline rp=pipelineOf(setup);String pass=rp!=null?rp.getLocation().toString():"";passName=pass;if(pass.contains("water_mask")){pendingOrder=0;return;}if(pass.contains("eyes")||pass.contains("emissive")||pass.contains("glint")||pass.contains("energy_swirl"))capture.currentOrder++;}
         // The enchantment glint is a SECOND draw of the same model with its own render type. The cuboid
         // shortcut caches one template per model class, so the glint pass reused the base pass's cuboids
         // (and for armour, the inflated outer-shell dimensions) and drew a box around the model instead of
@@ -503,13 +503,29 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final net.minecraft.resources.Identifier BEACON_BEAM_TEXTURE =
             net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "textures/entity/beacon_beam.png");
 
+    static RenderPipeline pipelineOf(Object setup) {
+        //? if <26.4 {
+        return ((RenderSetupAccessor) setup).caustica$pipeline();
+        //?} else {
+        /*var provider = ((RenderSetupAccessor) setup).caustica$pipelineProvider();
+        if (provider == null) return null;
+        RenderPipeline pipeline = provider.apply(null);
+        if (pipeline != null) return pipeline;
+        pipeline = provider.apply(net.minecraft.client.renderer.oit.OitStage.ACCUMULATE);
+        if (pipeline != null) return pipeline;
+        pipeline = provider.apply(net.minecraft.client.renderer.oit.OitStage.TRANSMITTANCE);
+        if (pipeline != null) return pipeline;
+        return provider.apply(net.minecraft.client.renderer.oit.OitStage.DEPTH_BOUNDS);
+        *///?}
+    }
+
     /** True when this submission is the beacon/end-beam custom-geometry pass. */
     private static boolean isBeaconBeam(RenderType renderType) {
         if (renderType == null) return false;
         try {
             Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-            RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-            return pipeline.getLocation().toString().contains("beacon_beam");
+            RenderPipeline pipeline = pipelineOf(setup);
+            return pipeline != null && pipeline.getLocation().toString().contains("beacon_beam");
         } catch (Throwable t) {
             return false;
         }
@@ -552,11 +568,14 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // RenderSetup is final, so the accessor cast goes through Object (the interface is mixed in at
         // runtime), mirroring RtEntityTextures#textureLocation.
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        RenderPipeline pipeline = pipelineOf(setup);
         return blends(pipeline);
     }
 
     private static boolean blends(RenderPipeline pipeline) {
+        if (pipeline == null) {
+            return false;
+        }
         //? if <26.3 {
         ColorTargetState cts = pipeline.getColorTargetState();
         return cts != null && cts.blendFunction().isPresent();
@@ -619,8 +638,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return RtAccel.ENTITY_BUCKET_ANY_HIT;
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        if (blends(pipeline)) {
+        RenderPipeline pipeline = pipelineOf(setup);
+        if (pipeline == null || blends(pipeline)) {
             return RtAccel.ENTITY_BUCKET_ANY_HIT;
         }
         // Vanilla's cutout pipelines carry the exact ALPHA_CUTOUT shader define.
@@ -652,7 +671,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return null;
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        return ((RenderSetupAccessor) setup).caustica$pipeline().getPrimitiveTopology();
+        RenderPipeline pipeline = pipelineOf(setup);
+        return pipeline != null ? pipeline.getPrimitiveTopology() : null;
     }
 
     private static boolean isBannerPattern(RenderType renderType) {
@@ -660,8 +680,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return false;
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        return "minecraft:pipeline/banner_pattern".equals(pipeline.getLocation().toString());
+        RenderPipeline pipeline = pipelineOf(setup);
+        return pipeline != null && "minecraft:pipeline/banner_pattern".equals(pipeline.getLocation().toString());
     }
 
     /** Resolve a quad's tint colour from its tint index + the submission's tint layers (white if untinted). */

@@ -33,6 +33,7 @@ public struct VolumeParams {
     public float quality;
     public float rain;
     public float time;
+    public float3 wind;
 };
 
 public VolumeParams itrpVolumeParams(WorldPush w) {
@@ -53,6 +54,7 @@ public VolumeParams itrpVolumeParams(WorldPush w) {
     p.quality = max(w.cloudVolume3.y, 0.25);
     p.rain = rain;
     p.time = w.waterParams.w * w.cloudLight.w;
+    p.wind = float3(9.0, 0.0, 3.5) * p.time;
     return p;
 }
 
@@ -71,27 +73,28 @@ float volumeHeight(float3 worldPos, float3 camera, VolumeParams p) {
 // x = shape density (no erosion), y = eroded density. h is the height fraction in the deck.
 float2 volumeDensity(float3 worldPos, float h, bool detail, VolumeParams p) {
     if (h <= 0.0 || h >= 1.0) return float2(0.0, 0.0);
-    float3 wind = float3(9.0, 0.0, 3.5) * p.time;
     // Tops drift slightly ahead of bases (a few dozen scaled blocks), leaning the towers downwind. This
     // offset must NOT grow with thickness, or tall decks shear into long diagonal streaks.
-    float3 q = (worldPos + wind) * p.scale + float3(30.0, 0.0, -12.0) * h;
-
-    float4 n = itrpVolumeShapeNoise.SampleLevel(q * p.baseScale, 0.0);
-    // ITRP NUBIS density model: Perlin-Worley eroded by a .4/.4/.2 Worley fBm.
-    float cells = dot(n.gba, float3(0.4, 0.4, 0.2));
-    float shape = volumeRemap01(n.r, cells - 1.0, 1.0);
+    float3 q = (worldPos + p.wind) * p.scale + float3(30.0, 0.0, -12.0) * h;
 
     // Vertical shape: a hump that peaks low in the deck and a long taper to the top; rain squares the base.
     float top1 = 1.0 - h; top1 = 1.0 - (top1 - 1.0) * (top1 - 1.0);
     float lower = saturate(1.15 - h * 1.43); lower = lower * lower * (3.0 - 2.0 * lower);
-    shape *= top1 * 0.5 + lower * 0.5;
-    shape *= sqrt(saturate(h * 2.5)) * 0.2 + 0.8;
     float rb = saturate(h * 3.0); rb = 1.0 - (rb - 1.0) * (rb - 1.0);
-    shape *= lerp(1.0, rb, p.rain);
+    float vProfile = (top1 * 0.5 + lower * 0.5)
+            * (sqrt(saturate(h * 2.5)) * 0.2 + 0.8)
+            * lerp(1.0, rb, p.rain);
 
-    // Low-frequency coverage map: where it is high, the threshold drops and more of the shape survives.
+    // Low-frequency coverage map first: rawShape is in [0, 1], so shape <= vProfile. When vProfile <= threshold
+    // (or threshold >= 1), d is mathematically 0 and we can skip the high-frequency 3D shape sample completely.
     float map = itrpVolumeShapeNoise.SampleLevel(q * float3(8.5e-5, 1e-5, 8.5e-5) + p.coverageOffset, 0.0).r;
     float threshold = volumeRemap01(1.0 - map, p.coverage * 0.2, max(p.coverage, 1e-3));
+    if (threshold >= 1.0 || vProfile <= threshold) return float2(0.0, 0.0);
+
+    float4 n = itrpVolumeShapeNoise.SampleLevel(q * p.baseScale, 0.0);
+    // ITRP NUBIS density model: Perlin-Worley eroded by a .4/.4/.2 Worley fBm.
+    float cells = dot(n.gba, float3(0.4, 0.4, 0.2));
+    float shape = volumeRemap01(n.r, cells - 1.0, 1.0) * vProfile;
     float d = volumeRemap01(shape, threshold, 1.0);
     // Denser tops, soft bottoms.
     float upper = saturate(h * 1.8 - 0.8); upper = upper * upper * (3.0 - 2.0 * upper);
@@ -101,7 +104,7 @@ float2 volumeDensity(float3 worldPos, float h, bool detail, VolumeParams p) {
 
     float eroded = d;
     if (detail && d > 1e-4) {
-        float3 dq = q * p.detailScale + wind * p.scale * p.detailScale * 6.0;
+        float3 dq = q * p.detailScale + p.wind * (p.scale * p.detailScale * 6.0);
         float3 dn = itrpVolumeDetailNoise.SampleLevel(dq, 0.0).rgb;
         float wisps = 1.0 - dot(dn, float3(0.625, 0.25, 0.125));
         float erosion = wisps * (0.21 - 0.11 * p.rain) * p.detailStrength;
@@ -144,7 +147,7 @@ float2 volumeSpan(float camY, float3 dir, VolumeParams p) {
 }
 
 // Sun visibility through the deck from a point inside it, plus multiple-scattering octaves.
-float volumeSunScatter(float3 pos, float3 camera, float3 light, float cosTheta, float d, float h, VolumeParams p, bool detail) {
+float volumeSunScatter(float3 pos, float3 camera, float3 light, float3 phaseOct, float d, float h, VolumeParams p, bool detail) {
     float optical = 0.0;
     float stepLen = 0.06 * p.thickness;
     float3 s = pos;
@@ -160,13 +163,10 @@ float volumeSunScatter(float3 pos, float3 camera, float3 light, float cosTheta, 
     // which keeps thick cumulus and overcast bases grey-white instead of black.
     float deep = 0.35 / (1.0 + 0.03 * tau * 10.0);
     // Multiple scattering: each octave sees less extinction and a broader phase lobe (Wrenninge-style).
-    float scatter = 0.0, a = 1.0, b = 1.0, c = 1.0;
-    for (int o = 0; o < 3; o++) {
-        float phase = lerp(itrpPhase(-0.25 * c, cosTheta), itrpPhase(0.75 * c, cosTheta), 0.65);
-        scatter += b * exp(-tau * a) * phase;
-        a *= 0.35; b *= 0.55; c *= 0.5;
-    }
-    scatter += deep;
+    float scatter = exp(-tau) * phaseOct.x
+            + 0.55 * exp(-tau * 0.35) * phaseOct.y
+            + 0.3025 * exp(-tau * 0.1225) * phaseOct.z
+            + deep;
     // Powder: the sunlit rims of thick puffs read darker than their cores, like real cumulus edges.
     float powder = 1.0 - exp(-d * 12.0);
     scatter *= lerp(1.0, powder * 1.6, 0.5);
@@ -195,6 +195,10 @@ public float3 itrpVolumeClouds(float3 background, float3 dir, float3 light, floa
     float dt = (span.y - span.x) / float(steps);
     float jitter = volumeHash(dir * 4099.0 + p.time * 13.7);
     float cosTheta = dot(dir, light);
+    float3 phaseOct = float3(
+            lerp(itrpPhase(-0.25, cosTheta), itrpPhase(0.75, cosTheta), 0.65),
+            lerp(itrpPhase(-0.125, cosTheta), itrpPhase(0.375, cosTheta), 0.65),
+            lerp(itrpPhase(-0.0625, cosTheta), itrpPhase(0.1875, cosTheta), 0.65));
     // Optical depth per step scales with the deck THICKNESS, not the distance the ray travels in it: a
     // near-horizontal ray crosses tens of thousands of blocks of deck, and per-block extinction stacked
     // that into a solid wall that hid the whole sky near the horizon. Clouds read the same at any angle.
@@ -222,7 +226,7 @@ public float3 itrpVolumeClouds(float3 background, float3 dir, float3 light, floa
         // 0.1% of the pixel, or one behind 95% opacity (all later steps together add under 5%), takes the
         // cheap height estimate bounce rays use.
         float sun = cameraRay && T > 0.05 && T * (1.0 - stepT) > 0.001
-                ? volumeSunScatter(pos, camera, light, cosTheta, d.y, h, p, true)
+                ? volumeSunScatter(pos, camera, light, phaseOct, d.y, h, p, true)
                 : lerp(0.35, 1.0, h) * 0.6 * (1.0 - 0.6 * p.rain);
         float ambient = lerp(0.3, 1.0, sqrt(saturate(h))) * (1.0 - 0.5 * d.x);
         float3 lit = sunBeam * (sun * sunGain) + ambientColor * (ambient * skyGain);
@@ -254,5 +258,7 @@ public float itrpVolumeShadow(WorldPush w, float3 worldPos, float3 camera, float
         float3 q = worldPos + light * t;
         d = max(d, volumeDensity(q, volumeHeight(q, camera, p), false, p).y);
     }
-    return lerp(0.06, 1.0, exp2(-d * 20.0 * max(p.density, 0.05)));
+    // Match itrpVolumeClouds extinction scaling (density * thickness), normalized to the default 450-block thickness.
+    float opticalScale = max(p.density * (p.thickness / 450.0), 0.05);
+    return lerp(0.06, 1.0, exp2(-d * 20.0 * opticalScale));
 }

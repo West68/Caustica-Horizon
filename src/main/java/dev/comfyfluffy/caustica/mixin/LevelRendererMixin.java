@@ -41,7 +41,7 @@ public abstract class LevelRendererMixin {
 			Vector4f fogColor,
 			boolean shouldRenderSky,
 			CallbackInfo ci) {
-	//?} else {
+	//?} else if <26.4 {
 	/*// 26.3 dropped the delta tracker and view matrix parameters (and added a trailing boolean); the view matrix
 	// 26.2 passed here is the camera's viewRotationMatrix.
 	private void caustica$cancelVanillaWorld(
@@ -55,6 +55,18 @@ public abstract class LevelRendererMixin {
 			CallbackInfo ci) {
 		DeltaTracker deltaTracker = net.minecraft.client.Minecraft.getInstance().getDeltaTracker();
 		Matrix4fc modelViewMatrix = cameraState.viewRotationMatrix;
+	*///?} else {
+	/*// 26.4 dropped the fog colour and sky flag parameters; the fog colour now lives on the camera render state.
+	private void caustica$cancelVanillaWorld(
+			GraphicsResourceAllocator resourceAllocator,
+			boolean renderOutline,
+			CameraRenderState cameraState,
+			GpuBufferSlice terrainFog,
+			boolean unused264,
+			CallbackInfo ci) {
+		DeltaTracker deltaTracker = net.minecraft.client.Minecraft.getInstance().getDeltaTracker();
+		Matrix4fc modelViewMatrix = cameraState.viewRotationMatrix;
+		Vector4f fogColor = cameraState.fogData.color;
 	*///?}
 		Runnable playerCompiledSectionCallback = this.levelRenderState.playerCompiledSectionCallback;
 		boolean waitingForRtPlayerSection = false;

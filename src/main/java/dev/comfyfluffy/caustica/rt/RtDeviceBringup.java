@@ -15,6 +15,7 @@ import org.lwjgl.vulkan.VkDeviceCreateInfo;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructurePropertiesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceDynamicRenderingFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelineFeaturesKHR;
@@ -39,6 +40,8 @@ import java.util.Set;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRDynamicRendering.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRDynamicRendering.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME;
@@ -162,6 +165,9 @@ public final class RtDeviceBringup {
     private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT = new VulkanPNextStruct(
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
             VkPhysicalDevicePresentIdFeaturesKHR.SIZEOF);
+    private static final VulkanPNextStruct DYNAMIC_RENDERING_FEATURES_STRUCT = new VulkanPNextStruct(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
+            VkPhysicalDeviceDynamicRenderingFeatures.SIZEOF);
 
     private static final VulkanFeature BUFFER_DEVICE_ADDRESS_FEATURE = new VulkanFeature(
             VulkanBackend.VK12_FEATURES_STRUCT, "bufferDeviceAddress",
@@ -203,6 +209,9 @@ public final class RtDeviceBringup {
             PRESENT_ID_FEATURES_STRUCT, "presentId", VkPhysicalDevicePresentIdFeaturesKHR.PRESENTID);
     private static final VulkanFeature WIDE_LINES_FEATURE = new VulkanFeature(
             VulkanBackend.VK10_FEATURES_STRUCT, "wideLines", VkPhysicalDeviceFeatures.WIDELINES);
+    private static final VulkanFeature DYNAMIC_RENDERING_FEATURE = new VulkanFeature(
+            DYNAMIC_RENDERING_FEATURES_STRUCT, "dynamicRendering",
+            VkPhysicalDeviceDynamicRenderingFeatures.DYNAMICRENDERING);
 
     private static final List<VulkanFeature> REQUIRED_RT_FEATURES = List.of(
             BUFFER_DEVICE_ADDRESS_FEATURE,
@@ -233,7 +242,7 @@ public final class RtDeviceBringup {
     }
 
     private record FeatureSupport(List<String> missingRequired, SerBackend serBackend,
-                                  boolean omm, boolean presentId, boolean wideLines) {
+                                  boolean omm, boolean presentId, boolean wideLines, boolean dynamicRendering) {
         boolean supportsRt() {
             return missingRequired.isEmpty() && serBackend != SerBackend.NONE;
         }
@@ -440,6 +449,11 @@ public final class RtDeviceBringup {
         if (support.omm) {
             supported.add(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
         }
+        // MC 26.4 RenderPearl no longer enables VK_KHR_dynamic_rendering by default on its VK 1.2 device,
+        // while RtWorldOverlay's raster passes target dynamic rendering.
+        if (support.dynamicRendering && physicalDevice.hasDeviceExtension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)) {
+            supported.add(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+        }
         if (reflexRequested() && physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)) {
             supported.add(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
             if (support.presentId) {
@@ -487,6 +501,10 @@ public final class RtDeviceBringup {
             if (queryPresentId) {
                 PRESENT_ID_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
+            boolean queryDynamicRendering = physicalDevice.hasDeviceExtension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+            if (queryDynamicRendering) {
+                DYNAMIC_RENDERING_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
             WIDE_LINES_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
 
             VK12.vkGetPhysicalDeviceFeatures2(physicalDevice.vkPhysicalDevice(), available);
@@ -507,7 +525,8 @@ public final class RtDeviceBringup {
             return new FeatureSupport(missing, supportedSer,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),
-                    WIDE_LINES_FEATURE.get(available));
+                    WIDE_LINES_FEATURE.get(available),
+                    queryDynamicRendering && DYNAMIC_RENDERING_FEATURE.get(available));
         }
     }
 
@@ -591,6 +610,11 @@ public final class RtDeviceBringup {
         // with partially-bound + update-after-bind slots (a growing per-RenderType registry). Core on the
         // VK 1.4 device; just needs enabling alongside bufferDeviceAddress on the same struct.
         features.add(support.serBackend == SerBackend.NV ? SER_NV_FEATURE : SER_EXT_FEATURE);
+
+        // Optional: VK_KHR_dynamic_rendering (needed by RtWorldOverlay on 26.4 where vanilla no longer requests it).
+        if (support.dynamicRendering) {
+            features.add(DYNAMIC_RENDERING_FEATURE);
+        }
 
         // Optional: wideLines (core VK10 feature, no extension). Lets the world-overlay pass (block
         // outline) draw a real thick native line via a raster pipeline's lineWidth / VK_DYNAMIC_STATE_LINE

@@ -9,10 +9,13 @@ import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkClearColorValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
+import org.lwjgl.vulkan.VkMemoryBarrier2;
 
 /** Owns the display exposure value shared by the RT compositor's display-mapping passes. */
 public final class RtExposure {
@@ -103,13 +106,37 @@ public final class RtExposure {
             throw new IllegalStateException("RT auto exposure resources not created");
         }
         pipeline.setResources(traceColor.view, histogram, image.view, state);
-        try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure histogram clear")) {
-            VK10.vkCmdFillBuffer(cmd, histogram.handle, 0, histogram.size, 0);
+        // ITRP mode directly overwrites all 512 histogram bins without reading or atomicAdd, so the clear is unnecessary.
+        if (!CausticaConfig.Rt.Look.ITRP.value()) {
+            try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure histogram clear")) {
+                VK10.vkCmdFillBuffer(cmd, histogram.handle, 0, histogram.size, 0);
+            }
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR);
         }
-        VulkanCommandEncoder.memoryBarrier(cmd, stack);
         pipeline.dispatchHistogram(cmd, traceColor.width, traceColor.height);
-        VulkanCommandEncoder.memoryBarrier(cmd, stack);
+        barrier2(cmd, stack,
+                KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR);
         pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height), autoConfig(), frameTimeSeconds());
+    }
+
+    private static void barrier2(VkCommandBuffer cmd, MemoryStack stack,
+                                 long srcStage, long srcAccess, long dstStage, long dstAccess) {
+        VkMemoryBarrier2.Buffer barrier = VkMemoryBarrier2.calloc(1, stack);
+        barrier.get(0).sType$Default()
+                .srcStageMask(srcStage)
+                .srcAccessMask(srcAccess)
+                .dstStageMask(dstStage)
+                .dstAccessMask(dstAccess);
+        KHRSynchronization2.vkCmdPipelineBarrier2KHR(cmd,
+                VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(barrier));
     }
 
     private float frameTimeSeconds() {

@@ -21,8 +21,14 @@ public abstract class CinematicMouseMixin {
         if (CinematicDirector.running()) ci.cancel();
     }
 
+    //? if <26.3 {
     @Inject(method = "onMove", at = @At("HEAD"), cancellable = true)
     private void caustica$cinematicMove(long window, double x, double y, CallbackInfo ci) {
+    //?} else {
+    /*// 26.3+ (SDL3): onMove(window, x, y, xRel, yRel) also receives the relative motion deltas.
+    @Inject(method = "onMove", at = @At("HEAD"), cancellable = true)
+    private void caustica$cinematicMove(long window, double x, double y, double xRel, double yRel, CallbackInfo ci) {
+    *///?}
         if (CinematicDirector.running()) ci.cancel();
     }
 

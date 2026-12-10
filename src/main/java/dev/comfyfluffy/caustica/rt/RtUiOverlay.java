@@ -46,7 +46,11 @@ public final class RtUiOverlay {
     /** Fullscreen blit that composites the premultiplied overlay over the destination (premultiplied-over). */
     private static final RenderPipeline COMPOSITE_PIPELINE = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
             .withLocation("pipeline/caustica_ui_overlay_composite")
+            //? if <26.4 {
             .withVertexShader("core/screenquad")
+            //?} else {
+            /*.withVertexShader("core/screentriangle") // 26.4 replaced screenquad.vsh with a fullscreen triangle
+            *///?}
             .withFragmentShader("core/blit_screen")
             .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
             //? if <26.4 {

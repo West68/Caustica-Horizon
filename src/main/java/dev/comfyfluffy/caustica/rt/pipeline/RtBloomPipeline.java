@@ -117,10 +117,10 @@ public final class RtBloomPipeline {
                 push.putFloat(0,pass.lowMix).putInt(4,pass.mode).putInt(8,clampHighlights && pass==passes[0]?1:0);
                 vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,push);
                 vkCmdDispatch(cmd,(pass.target.width+7)/8,(pass.target.height+7)/8,1);
-                // Includes RAW between levels, WAR before next-frame reuse and display sampling.
+                // RAW visibility between pyramid levels (and final level -> display compute sampling).
                 var barrier=VkMemoryBarrier.calloc(1,stack);barrier.get(0).sType$Default()
-                    .srcAccessMask(VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT)
-                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
                 vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,barrier,null,null);
             }
         }

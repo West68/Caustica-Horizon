@@ -45,7 +45,8 @@ void main() {
             // Reference BLOOM_CLAMP_STRENGTH=1 on the first half-resolution level: a soft knee that limits
             // a pixel's bloom contribution to ~21*exposure^0.85, so the sun disc and hot speculars do not
             // flood the wide levels. Values below half the limit pass unchanged.
-            float limit=pow(max(imageLoad(exposureImage,ivec2(0)).r,0.0),0.85)*21.0+5e-5;
+            float expScale=pc.upsample==2?exposureScale:max(imageLoad(exposureImage,ivec2(0)).r,0.0);
+            float limit=pow(expScale,0.85)*21.0+5e-5;
             float l=length(color)+1e-13;
             vec3 dir=color/l;
             l=min(l/limit,1.5);

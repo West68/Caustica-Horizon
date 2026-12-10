@@ -249,7 +249,11 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
                 RtWorldOverlay.endRendering(cmd);
             }
 
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // resolved mask writes visible to the composite's reads
+            RtWorldOverlay.barrier2(cmd, stack,
+                    org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR,
+                    org.lwjgl.vulkan.KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR,
+                    org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR,
+                    org.lwjgl.vulkan.KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR); // resolved mask writes visible to composite reads
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctxRef, cmd, "block outline composite")) {
                 RtWorldOverlay.beginColorRendering(cmd, stack, targetView, width, height, false);

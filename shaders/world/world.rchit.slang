@@ -418,54 +418,63 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
             surface.emission = surface1.a * strength;
         }
     }
+    bool normalModified = false;
     if ((header.features & MATERIAL_FEATURE_NORMAL) != 0u && !diffuseRay) {
         float4 normalAo = samplePageNormalAo(page, pageUv, materialLod);
         surface.normal = perturbNormal(geometricNormal, p0, p1, p2, uv0, uv1, uv2,
                 vdir, normalAo, surface.ao);
+        normalModified = true;
     }
-    if(useHeightNormal) surface.normal=heightNormal;
+    if(useHeightNormal) {
+        surface.normal = heightNormal;
+        normalModified = true;
+    }
     ConstPtr<WorldPush> controlPtr=ConstPtr<WorldPush>(pc.worldPushAddr); // only the fields used below, not the whole struct
-    let control_cloudDetail=controlPtr[0].cloudDetail;
     let control_surfaceControl=controlPtr[0].surfaceControl;
-    let control_torchControl=controlPtr[0].torchControl;
-    let control_visualLight=controlPtr[0].visualLight;
-    float normalCos=max(dot(surface.normal,geometricNormal),1e-3);
-    float3 normalTangent=surface.normal-geometricNormal*dot(surface.normal,geometricNormal);
-    surface.normal=normalize(geometricNormal*normalCos+normalTangent*control_surfaceControl.y);
+    if (normalModified) {
+        float normalCos=max(dot(surface.normal,geometricNormal),1e-3);
+        float3 normalTangent=surface.normal-geometricNormal*dot(surface.normal,geometricNormal);
+        surface.normal=normalize(geometricNormal*normalCos+normalTangent*control_surfaceControl.y);
+    }
     // Optional compatibility for packs encoding black (G=0) as an unspecified dielectric F0.
     // Authored positive F0, conductors, glass/water and portal overrides are not replaced.
     if((header.features & MATERIAL_FEATURE_SPEC)!=0u && surface.metalness<.5
             && max(surface.f0.r,max(surface.f0.g,surface.f0.b))<=0.0)
-        surface.f0=float3(control_cloudDetail.w);
-    if ((header.features & 1048576u) != 0u) surface.emission *= control_torchControl.x;
+        surface.f0=float3(controlPtr[0].cloudDetail.w);
+    if ((header.features & 1048576u) != 0u) surface.emission *= controlPtr[0].torchControl.x;
     surface.f0*=control_surfaceControl.x;
-    surface.localVisibility=lerp(1.0,surface.localVisibility,control_surfaceControl.w);
-    surface.heldVisibility=lerp(float2(1,1),surface.heldVisibility,control_surfaceControl.w);
-    surface.reliefVisibility=lerp(1.0,surface.reliefVisibility,control_surfaceControl.w);
-    surface.reliefVisibility2=lerp(1.0,surface.reliefVisibility2,control_surfaceControl.w);
+    if (surface.displaced) {
+        surface.localVisibility=lerp(1.0,surface.localVisibility,control_surfaceControl.w);
+        surface.heldVisibility=lerp(float2(1,1),surface.heldVisibility,control_surfaceControl.w);
+        surface.reliefVisibility=lerp(1.0,surface.reliefVisibility,control_surfaceControl.w);
+        surface.reliefVisibility2=lerp(1.0,surface.reliefVisibility2,control_surfaceControl.w);
+    }
     if((header.features & 131072u)!=0u) {
         float mask=(header.features & 262144u)!=0u?smoothstep(.025,.35,dot(albedo,float3(.2126,.7152,.0722))):1.0;
         if((header.features & 2097152u)!=0u)mask*=step(.5,atlasUv.x)*(1.0-step(.5,atlasUv.y)); // cube above y=16; base texOffs(0,16) never emits
         // Vanilla entity glow layers are full-bright overlays, not block lights: keep them at the default
         // block-emission gain (4) whatever the user sets for block lights. The raygen multiplies every
         // emitter by visualLight.x, so pre-divide by it here.
-        float entityGlowGain=4.0/max(control_visualLight.x,1e-3);
+        float entityGlowGain=4.0/max(controlPtr[0].visualLight.x,1e-3);
         surface.emission=max(surface.emission,((header.features & 2097152u)!=0u?.3:(header.features & 4194304u)!=0u?.006:.5)*mask*entityGlowGain);
     }
     if((header.features & 96u)!=0u) {
         surface.f0=float3(0);surface.roughness=1;surface.metalness=0;
         surface.ao=1;surface.emission=max(surface.emission,.7)*control_surfaceControl.z;surface.sss=0;
     }
-    if ((header.features & MATERIAL_FEATURE_ORE_EMISSION) != 0u
-            && (controlPtr[0].flags & FRAME_FLAG_DISABLE_ORE_EMISSION) != 0u)
-        surface.emission = 0.0;
-    // Optional colored emitters (1 redstone, 2 emerald, 3 lapis block). The light takes the block's own colour;
-    // the gains bring the dominant channel of these dark textures to about the same output.
-    if ((controlPtr[0].flags & FRAME_FLAG_COLORED_BLOCK_LIGHTS) != 0u
-            && (header.features & MATERIAL_FEATURE_OVERRIDE_EMISSION) == 0u) {
-        uint coloredLight = (header.features >> MATERIAL_COLORED_LIGHT_SHIFT) & 3u;
-        if (coloredLight != 0u)
-            surface.emission = max(surface.emission, coloredLight == 1u ? 1.6 : coloredLight == 2u ? 1.2 : 2.8);
+    if ((header.features & (MATERIAL_FEATURE_ORE_EMISSION | (3u << MATERIAL_COLORED_LIGHT_SHIFT))) != 0u) {
+        uint controlFlags = controlPtr[0].flags;
+        if ((header.features & MATERIAL_FEATURE_ORE_EMISSION) != 0u
+                && (controlFlags & FRAME_FLAG_DISABLE_ORE_EMISSION) != 0u)
+            surface.emission = 0.0;
+        // Optional colored emitters (1 redstone, 2 emerald, 3 lapis block). The light takes the block's own colour;
+        // the gains bring the dominant channel of these dark textures to about the same output.
+        if ((controlFlags & FRAME_FLAG_COLORED_BLOCK_LIGHTS) != 0u
+                && (header.features & MATERIAL_FEATURE_OVERRIDE_EMISSION) == 0u) {
+            uint coloredLight = (header.features >> MATERIAL_COLORED_LIGHT_SHIFT) & 3u;
+            if (coloredLight != 0u)
+                surface.emission = max(surface.emission, coloredLight == 1u ? 1.6 : coloredLight == 2u ? 1.2 : 2.8);
+        }
     }
     return surface;
 }
@@ -515,6 +524,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     reliefQuery=(payload.flags & PAYLOAD_RELIEF_QUERY)!=0u;
     submergedRay=(payload.flags & PAYLOAD_SUBMERGED_TRACE)!=0u && !reliefQuery;
     diffuseRay=(payload.flags & (PAYLOAD_CAMERA_MISS|PAYLOAD_SHOW_CELESTIAL))==0u;
+    bool skipMotion=(payload.flags & PAYLOAD_SKIP_MOTION)!=0u;
     reliefDirection2=payload.f0; // query input only
     reliefDirection=payload.normal; // query input only; ordinary shading overwrites its output
     reliefInputDepth=payload.hitT;
@@ -753,11 +763,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // Per-vertex motion vector: interpolate the captured per-vertex displacement with the same
         // indices/barycentrics used for the UV above. Rotation and skeletal/lid animation use a
         // per-vertex buffer; pure whole-object translation is packed into rigidDisp with no buffer.
-        if (g.dispAddr != 0) {
+        if (!skipMotion && g.dispAddr != 0) {
             ConstPtr<float4> dd = ConstPtr<float4>(g.dispAddr);
             payload.motionPrev = ebary.x * dd[e0].xyz + ebary.y * dd[e1].xyz + ebary.z * dd[e2].xyz;
         } else {
-            payload.motionPrev = g.rigidDisp.xyz;
+            payload.motionPrev = skipMotion ? float3(0.0, 0.0, 0.0) : g.rigidDisp.xyz;
         }
         payload.f0 = material==MATERIAL_GLASS?entityBoundaryNormal:surface.f0;
         float emission = material == MATERIAL_OPAQUE ? surface.emission : 0.0;
@@ -803,7 +813,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
     // Waving foliage sections carry per-vertex motion (RtWavingPass); everything else is static.
     float3 terrainMotion = float3(0.0, 0.0, 0.0);
-    if (!reliefQuery && sec.dispAddr != 0uL) {
+    if (!reliefQuery && !skipMotion && sec.dispAddr != 0uL) {
         ConstPtr<uint> wIdx = ConstPtr<uint>(sec.idxAddr);
         ConstPtr<float4> wDisp = ConstPtr<float4>(sec.dispAddr);
         float3 wb = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
@@ -838,10 +848,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float2 uv2 = uvs[2];
     float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
     float2 uv = bary.x * uv0 + bary.y * uv1 + bary.z * uv2;
-    float3 tp0 = HitTriangleVertexPosition(0);
-    float3 tp1 = HitTriangleVertexPosition(1);
-    float3 tp2 = HitTriangleVertexPosition(2);
-    float blockLod = rayConeTextureLod(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
 
     // Orient the GEOMETRIC normal toward the viewer FIRST (double-sided geometry), so the normal-map TBN
     // is built in the correct hemisphere. Doing this before the map 鈥?rather than flipping the perturbed
@@ -856,6 +862,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 鈭?opacity),
     // so a more opaque texel tints transmitted light more strongly.
     if (materialHeader.model == MATERIAL_GLASS) {
+        float3 tp0 = HitTriangleVertexPosition(0);
+        float3 tp1 = HitTriangleVertexPosition(1);
+        float3 tp2 = HitTriangleVertexPosition(2);
+        float blockLod = rayConeTextureLod(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
         float4 gtex = blockAlbedoAtlas.SampleLevel(uv, blockLod);
         float3 gtexRgb = srgbToLinear(gtex.rgb);
         float3 glassAlbedo = glassSlabTint(gtexRgb*tint,gtex.a);
@@ -914,7 +924,21 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // Cutout prims (normal.w >= 1.5): any-hit accepts the texel by its mip-0 alpha, so read the colour there
     // too. Vanilla leaves use the "dark_cutout" mipmap strategy, whose lower mips pull the hole colour toward
     // black; sampling those behind a mip-0 alpha test turned distant leaves into black cubes.
-    if (pr.normal.w >= 1.5) blockLod = 0.0;
+    float ew = pr.normal.w;
+    bool nonSolid = ew >= 1.5;
+    bool needBlockLod = !nonSolid && (reliefQuery || materialHeader.model != MATERIAL_WATER
+            || (materialHeader.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_NORMAL
+                | MATERIAL_FEATURE_HEURISTIC_EMISSION | MATERIAL_FEATURE_OVERRIDE_EMISSION)) != 0u);
+    bool needTriPos = needBlockLod || ((materialHeader.features & MATERIAL_FEATURE_NORMAL) != 0u && !diffuseRay);
+    float3 tp0 = float3(0.0, 0.0, 0.0), tp1 = float3(0.0, 0.0, 0.0), tp2 = float3(0.0, 0.0, 0.0);
+    if (needTriPos) {
+        tp0 = HitTriangleVertexPosition(0);
+        tp1 = HitTriangleVertexPosition(1);
+        tp2 = HitTriangleVertexPosition(2);
+    }
+    float blockLod = needBlockLod
+            ? rayConeTextureLod(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2)
+            : 0.0;
     payload.albedo = (reliefQuery || materialHeader.model == MATERIAL_WATER)
             ? tint : srgbToLinear(blockAlbedoAtlas.SampleLevel(uv, blockLod).rgb) * tint;
     payload.hitT = RayTCurrent();
@@ -923,8 +947,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
 
     // normal.w packs the 0..1 block-light level plus a +2 offset flag for non-SOLID (cutout /
     // translucent) render layers, set at extraction so the hit can opt SOLID terrain out of SSS below.
-    float ew = pr.normal.w;
-    bool nonSolid = ew >= 1.5;
     float emission = nonSolid ? ew - 2.0 : ew; // heuristic emission source (block light level)
     ConstPtr<WorldPush> weatherPtr=ConstPtr<WorldPush>(pc.worldPushAddr); // only the fields used below, not the whole struct
     float3 geometricUp=float3(0.0,1.0,0.0);

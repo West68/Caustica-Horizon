@@ -31,10 +31,5 @@ public interface RenderSetupAccessor {
     //?} else {
     /*@Accessor("pipelineProvider")
     java.util.function.Function<net.minecraft.client.renderer.oit.OitStage, RenderPipeline> caustica$pipelineProvider();
-
-    default RenderPipeline caustica$pipeline() {
-        var provider = caustica$pipelineProvider();
-        return provider != null ? provider.apply(net.minecraft.client.renderer.oit.OitStage.ACCUMULATE) : null;
-    }
     *///?}
 }

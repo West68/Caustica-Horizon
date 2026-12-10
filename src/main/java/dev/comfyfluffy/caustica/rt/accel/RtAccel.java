@@ -1240,12 +1240,100 @@ public final class RtAccel {
         return build;
     }
 
+    private static final int MAX_BLAS_BATCH = 32;
+
+    private static boolean canBatchBlas(PreparedBlas b) {
+        return b.copySource == null
+                && !b.proceduralAabbs
+                && !b.requestsCompaction()
+                && (b.opacityMicromap == null || b.update)
+                && b.scratch != null;
+    }
+
     private static void recordBlasBuildsRaw(RtContext ctx, VkCommandBuffer cmd, List<PreparedBlas> blas) {
-        for (PreparedBlas b : blas) {
-            try (MemoryStack stack = MemoryStack.stackPush()) { // per-iteration: avoid 64 KB stack overflow
-                recordBlasBuild(ctx, cmd, stack, b);
+        int count = blas.size();
+        int i = 0;
+        while (i < count) {
+            PreparedBlas first = blas.get(i);
+            if (!canBatchBlas(first)) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    recordBlasBuild(ctx, cmd, stack, first);
+                }
+                i++;
+                continue;
             }
+            // Group up to MAX_BLAS_BATCH independent builds/refits into a single vkCmdBuildAccelerationStructuresKHR
+            // call while guaranteeing no two items in the same call share a scratch or destination AS handle.
+            int batchEnd = i + 1;
+            while (batchEnd < count && (batchEnd - i) < MAX_BLAS_BATCH) {
+                PreparedBlas cand = blas.get(batchEnd);
+                if (!canBatchBlas(cand)) {
+                    break;
+                }
+                boolean conflict = false;
+                long candScratch = cand.scratch.handle;
+                long candAccel = cand.accel.handle;
+                for (int j = i; j < batchEnd; j++) {
+                    PreparedBlas prev = blas.get(j);
+                    if (prev.scratch.handle == candScratch || prev.accel.handle == candAccel) {
+                        conflict = true;
+                        break;
+                    }
+                }
+                if (conflict) {
+                    break;
+                }
+                batchEnd++;
+            }
+            int batchSize = batchEnd - i;
+            if (batchSize == 1) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    recordBlasBuild(ctx, cmd, stack, first);
+                }
+            } else {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    recordBlasBatch(ctx, cmd, stack, blas, i, batchSize);
+                }
+            }
+            i = batchEnd;
         }
+    }
+
+    private static void recordBlasBatch(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack,
+                                        List<PreparedBlas> blas, int offset, int batchSize) {
+        VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds =
+                VkAccelerationStructureBuildGeometryInfoKHR.calloc(batchSize, stack);
+        PointerBuffer ppRanges = stack.mallocPointer(batchSize);
+        for (int k = 0; k < batchSize; k++) {
+            PreparedBlas b = blas.get(offset + k);
+            VkAccelerationStructureBuildGeometryInfoKHR info = builds.get(k);
+            VkAccelerationStructureGeometryKHR.Buffer geom;
+            VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges;
+            if (b.terrainSplit) {
+                geom = terrainGeometries(stack, b.vertexAddr, b.indexAddr, b.maxVertex + 1, b.terrainTris, b.opacityMicromap);
+                ranges = terrainBuildRanges(stack, b.terrainTris);
+            } else if (b.entitySplit) {
+                geom = entityGeometries(stack, b.vertexAddr, b.indexAddr, b.maxVertex + 1);
+                ranges = entityBuildRanges(stack, b.entityTris);
+            } else {
+                geom = triangleGeometry(stack, b.vertexAddr, b.indexAddr, b.maxVertex + 1, b.opaque);
+                ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack);
+                ranges.get(0).primitiveCount(b.triangleCount).primitiveOffset(0).firstVertex(0).transformOffset(0);
+            }
+            info.sType$Default()
+                    .type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+                    .flags(buildFlags(b.updatable))
+                    .mode(b.update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+                    .geometryCount(geom.capacity())
+                    .pGeometries(geom)
+                    .dstAccelerationStructure(b.accel.handle);
+            if (b.update) {
+                info.srcAccelerationStructure(b.accel.handle);
+            }
+            info.scratchData().deviceAddress(scratchAddress(ctx, b.scratch));
+            ppRanges.put(k, ranges.address());
+        }
+        vkCmdBuildAccelerationStructuresKHR(cmd, builds, ppRanges);
     }
 
     /** Record labelled BLAS builds into the command buffer. */

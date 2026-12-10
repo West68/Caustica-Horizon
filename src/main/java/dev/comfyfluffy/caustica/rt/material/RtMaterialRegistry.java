@@ -384,8 +384,13 @@ public final class RtMaterialRegistry {
                 indexMethod = Class.forName("net.minecraft.client.renderer.texture.SpriteContents$FrameInfo").getDeclaredMethod("index");
                 indexMethod.setAccessible(true);
             }
+            //? if <26.4 {
             var atlas = net.minecraft.client.Minecraft.getInstance().getTextureManager()
                     .getTexture(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+            //?} else {
+            /*var atlas = net.minecraft.client.Minecraft.getInstance().getAtlasManager()
+                    .getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS);
+            *///?}
             Map<Object, Object> byContents = new java.util.IdentityHashMap<>();
             for (Object state : (List<?>) statesField.get(atlas)) byContents.put(ownerField.get(infoField.get(state)), state);
             return byContents;

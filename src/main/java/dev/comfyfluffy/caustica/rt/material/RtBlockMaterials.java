@@ -790,8 +790,13 @@ public final class RtBlockMaterials {
     }
 
     static List<TextureAtlasSprite> blockSprites() {
+        //? if <26.4 {
         TextureAtlas atlas = (TextureAtlas) Minecraft.getInstance().getTextureManager()
                 .getTexture(TextureAtlas.LOCATION_BLOCKS);
+        //?} else {
+        /*// 26.4: TextureManager.getTexture(...) now returns TextureResources; the atlas lives in AtlasManager.
+        TextureAtlas atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS);
+        *///?}
         List<TextureAtlasSprite> sprites = ((TextureAtlasAccessor) atlas).caustica$sprites();
         return sprites != null ? sprites : List.of();
     }

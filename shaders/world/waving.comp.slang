@@ -83,17 +83,20 @@ float3 waveOffset(float3 world, float dist, float w, float timer) {
 void main(uint3 id : SV_DispatchThreadID) {
     uint i = id.x;
     if (i >= wp.count) return;
+    float w = WPtr<float>(wp.weights)[i];
+    // Static vertices (w == 0) are initialized to rest positions and zero displacement at upload time
+    // and never change; skipping them avoids 80-95% of global memory traffic per waving section.
+    if (w == 0.0) return;
     WPtr<float> rest = WPtr<float>(wp.rest);
     WPtr<float> pos = WPtr<float>(wp.positions);
     WPtr<float4> disp = WPtr<float4>(wp.disp);
-    float w = WPtr<float>(wp.weights)[i];
     float3 p = float3(rest[3u * i], rest[3u * i + 1u], rest[3u * i + 2u]);
     float3 now = float3(0.0, 0.0, 0.0), before = float3(0.0, 0.0, 0.0);
-    if (w != 0.0) {
+    if (wp.strength != 0.0) {
         float3 world = wp.origin + p;
         float dist = length(p - wp.camera);
         now = waveOffset(world, dist, w, wp.time);
-        before = waveOffset(world, dist, w, wp.prevTime);
+        before = wp.time == wp.prevTime ? now : waveOffset(world, dist, w, wp.prevTime);
     }
     float3 q = p + now;
     pos[3u * i] = q.x;

@@ -1905,6 +1905,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
         uint incomingCone=payload.rayCone;
         if(bounce==0 || cameraThroughRain || cameraThroughGlass) payload.flags |= PAYLOAD_CAMERA_MISS;
         if(inWater) payload.flags |= PAYLOAD_SUBMERGED_TRACE;
+        if(bounce > gvBounce || rc_update) payload.flags |= PAYLOAD_SKIP_MOTION;
         bool viaGlass = cameraThroughGlass;
         bool fogSegment = bounce==0 || fogLine || cameraThroughRain;
         fogLine = false;
@@ -2765,20 +2766,31 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // Do not enlarge a subpixel physical band to a guaranteed full pixel at a distance.
                 float width = min(0.05, pixel);
                 float stepFrac = lerp(1.0 / 3.0, 1.0, rndf(seed)); // stochastic step: soft band edge over frames
-                // Faces are block aligned (rebased space keeps integer block boundaries): a face can only end
-                // where the step crosses a block boundary, so every other pixel skips the probe rays.
-                float toBoundary = 1.0e9;
+                float stepDist = width * stepFrac;
+                // Faces are block aligned in rest space, but waving leaves sway up to ~0.06 blocks across integer
+                // planes (including at sway peaks where instantaneous motionPrev is 0). Pad the integer-grid prefilter
+                // on both the upcoming and just-crossed planes, leaving exact edge detection to probeHit on live BLAS.
+                const float rimSwayMargin = 0.06;
+                bool nearBoundary = false;
                 [unroll] for (int axis = 0; axis < 3; axis++) {
                     float dirA = along[axis];
-                    if (abs(dirA) > 1.0e-4) {
-                        float next = dirA > 0.0 ? floor(p[axis]) + 1.0 : floor(p[axis]);
-                        toBoundary = min(toBoundary, (next - p[axis]) / dirA);
+                    float absDirA = abs(dirA);
+                    if (absDirA > 1.0e-4) {
+                        float cellAxis = floor(p[axis]);
+                        float nextPlane = dirA > 0.0 ? cellAxis + 1.0 : cellAxis;
+                        float prevPlane = dirA > 0.0 ? cellAxis : cellAxis + 1.0;
+                        float toNext = (nextPlane - p[axis]) / dirA;
+                        float fromPrev = (p[axis] - prevPlane) / dirA;
+                        float axisMargin = rimSwayMargin / absDirA;
+                        if (toNext < stepDist + axisMargin || fromPrev < axisMargin) {
+                            nearBoundary = true;
+                        }
                     }
                 }
                 float3 above = p + n * 0.02;
-                float3 probe = above + along * (width * stepFrac);
-                bool faceEnded = toBoundary < width * stepFrac && !probeHit(probe, -n, 0.04);
-                bool pathOpen = faceEnded && !probeHit(above, along, width * stepFrac);
+                float3 probe = above + along * stepDist;
+                bool faceEnded = nearBoundary && !probeHit(probe, -n, 0.04);
+                bool pathOpen = faceEnded && !probeHit(above, along, stepDist);
                 if (pathOpen) {
                     float back = -rimNdl;
                     float rimX = saturate(3.0 - stepFrac * 3.0);
@@ -2873,13 +2885,21 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // the back-light ray always crossed it and printed that card's blades onto this one 鈥?the
                 // "second layer of grass". Neighbouring blocks still shadow; only the block's own cards don't.
                 float3 inside = hitPos - n * SURF_BIAS;
-                float3 cell = floor(inside);
+                // Push deeper along -n when locating the owning voxel so waving leaves crossing an integer
+                // face (~0.015..0.06 blocks) do not flip into the adjacent air cell, and pad the exit box
+                // by the sway margin so the backlit ray reliably clears the swaying leaf block itself.
+                const float sssCellOffset = 0.12;
+                const float sssSwayMargin = 0.06;
+                float3 cell = floor(hitPos - n * sssCellOffset);
                 float exitT = 1.0e9;
                 [unroll] for (int ax = 0; ax < 3; ax++) {
                     float d = lightDir[ax];
-                    if (abs(d) > 1.0e-5) exitT = min(exitT, ((d > 0.0 ? cell[ax] + 1.0 : cell[ax]) - inside[ax]) / d);
+                    if (abs(d) > 1.0e-5) {
+                        float bound = d > 0.0 ? cell[ax] + 1.0 + sssSwayMargin : cell[ax] - sssSwayMargin;
+                        exitT = min(exitT, (bound - inside[ax]) / d);
+                    }
                 }
-                float3 visB = visibilitySss(inside + lightDir * (min(exitT, 1.8) + 1.0e-3), lightDir, 10000.0);
+                float3 visB = visibilitySss(inside + lightDir * (min(max(exitT, 0.0), 1.8) + 1.0e-3), lightDir, 10000.0);
                 gv_dbgLight.y = 0.25 + 0.75 * max(visB.r, max(visB.g, visB.b)); // 0.25 = ray fired but blocked
                 // Same caustic as the front-face NEE 鈥?underwater kelp/seagrass transmission should
                 // flicker with the same light bands as the floor around it.
@@ -3035,7 +3055,9 @@ void main() {
         payload.hitT = -1.0;
         payloadSetTraceState(false, RAY_CONE_MIN_WIDTH, RAY_CONE_DIFFUSE_SPREAD);
         payload.flags |= PAYLOAD_SKY_LUT_BUILD;
-        traceRadianceReordered(0u, worldPush.camOffset, 0.0, lutDir, 1.0); // empty mask: always a miss
+        // Empty mask always misses; direct TraceRay avoids HitObject/SER reorder overhead.
+        TraceRay(topLevelAS, RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0u, SBT_RADIANCE, SBT_STRIDE_BUCKET, 0u,
+                makeRay(worldPush.camOffset, 0.0, lutDir, 1.0), payload);
         Ptr<float4>(worldPush.skyLutAddr)[pix.y * int(size.x) + pix.x] = float4(payload.albedo, 1.0);
         return;
     }

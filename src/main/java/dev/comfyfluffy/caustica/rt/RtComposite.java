@@ -1295,17 +1295,27 @@ public final class RtComposite {
             // GPU timing "scene": waving foliage, entity BLAS and the TLAS build, up to the trace.
             EnhancedGpuTimings.mark(cmd,0,frameCounter);
             // Waving foliage: deform nearby foliage sections and refit their BLAS before the TLAS build.
+            int wavedSections;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.waving")) {
-                RtFrameStats.FRAME.count("wavingSections",
-                        dev.comfyfluffy.caustica.rt.terrain.RtWavingPass.record(ctx, cmd, terrain, camX, camY, camZ, rain, mvCurProjView));
+                wavedSections = dev.comfyfluffy.caustica.rt.terrain.RtWavingPass.record(
+                        ctx, cmd, terrain, camX, camY, camZ, rain, mvCurProjView);
+                RtFrameStats.FRAME.count("wavingSections", wavedSections);
             }
-            // Build the entity BLAS, the TLAS that references it and the terrain BLAS, then the trace.
-            // Barriers separate each stage; the graphics-use timeline guards resource reuse.
-            if (!fe.blas().isEmpty()) {
+            // Build entity BLASes in parallel with waving BLAS refits (disjoint resources), then issue one
+            // precise AS_BUILD -> AS_BUILD|RT barrier before the TLAS build instead of two full-pipeline stalls.
+            boolean builtEntityBlas = !fe.blas().isEmpty();
+            if (builtEntityBlas) {
                 try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.blasRecord")) {
                     RtAccel.recordBlasBuilds(ctx, cmd, fe.blas());
                 }
-                VulkanCommandEncoder.memoryBarrier(cmd, stack); // entity BLAS writes visible to the TLAS build
+            }
+            if (wavedSections > 0 || builtEntityBlas) {
+                barrier2(cmd, stack,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
+                                | KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
             }
             RtAccel.PreparedTlas frameTlas;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.prepareTlas")) {
@@ -1316,7 +1326,12 @@ public final class RtComposite {
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
                 RtAccel.recordTlasBuild(ctx, cmd, frameTlas);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build visible to the trace
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR); // TLAS build visible to the trace
             dev.comfyfluffy.caustica.rt.host.RtHosts.ok(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.ACCEL);
 
             RtMaterialRegistry.INSTANCE.updateAnimatedFrames(); // animated PBR maps follow the atlas frame
@@ -1344,13 +1359,25 @@ public final class RtComposite {
                             terrain.lightGridSpanBufferAddress(),
                             (int) frameCounter, SKY_LUT_MARKER).write(lutPush);
                     active.trace(cmd, SKY_LUT_W, SKY_LUT_H, lutPush);
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    barrier2(cmd, stack,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR);
                 }
             }
+            EnhancedGpuTimings.mark(cmd, EnhancedGpuTimings.P_AFTER_SKY_LUT, frameCounter);
             if (cache != null) {
                 // Radiance cache: (clear) -> sparse Update trace -> Resolve -> main trace queries it.
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "radiance cache update")) {
-                    if (cache.recordClearIfPending(cmd)) VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    if (cache.recordClearIfPending(cmd)) {
+                        barrier2(cmd, stack,
+                                KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                                KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                                KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                                KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                                        | KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR);
+                    }
                     ByteBuffer updatePush = stack.malloc(WorldPushConstantsData.BYTE_SIZE);
                     new WorldPushConstantsData(pushBuf.deviceAddress, terrain.tableAddress(), fe.geomTableAddr(),
                             RtMaterialRegistry.INSTANCE.tableAddress(),
@@ -1360,16 +1387,32 @@ public final class RtComposite {
                             (int) frameCounter, RadianceCache.UPDATE_MARKER).write(updatePush);
                     active.trace(cmd, (renderW + radianceCacheTile() - 1) / radianceCacheTile(),
                             (renderH + radianceCacheTile() - 1) / radianceCacheTile(), updatePush);
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    barrier2(cmd, stack,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                                    | KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR);
                     cache.recordResolve(cmd, camX, camY, camZ);
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    barrier2(cmd, stack,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR);
                 }
             }
+            EnhancedGpuTimings.mark(cmd, EnhancedGpuTimings.P_AFTER_RC, frameCounter);
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.trace")) {
                 active.trace(cmd, renderW, renderH, pushConstants);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_TRANSFER_READ_BIT_KHR); // RT writes visible to DLSS/blit reads
             EnhancedGpuTimings.mark(cmd,2,frameCounter);
             // A lighting edit is not camera motion: old radiance/material guides are no longer valid.
             // Request only a temporal reset, retaining SDK features and all GPU allocations.
@@ -1404,7 +1447,14 @@ public final class RtComposite {
             if (rrDone && nightStrength > 0f && !skyFixupFailed && debugView != 28) { // 28: fix off (A/B), 27: show its area
                 try {
                     if (skyFixup == null) skyFixup = dev.comfyfluffy.caustica.rt.pipeline.RtSkyFixupPipeline.create(ctx);
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    barrier2(cmd, stack,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                                    | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR
+                                    | KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
+                            KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                            KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                                    | KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR);
                     skyFixup.setImages(rrTarget.view, output.view, gAlbedo.view);
                     skyFixup.dispatch(cmd, rrTarget.width, rrTarget.height, (debugView == 27 ? -1f : 1f) * Math.min(1f, nightStrength));
                 } catch (RuntimeException e) {
@@ -1413,7 +1463,13 @@ public final class RtComposite {
                 }
             }
             if (rrDone && rrMid != null) {
-                VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                barrier2(cmd, stack,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                                | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR
+                                | KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR);
                 // Free resolution: Lanczos-2 + contrast-limited sharpen stretch of the DLSS output to the screen.
                 if (freeResUpscale == null) freeResUpscale = dev.comfyfluffy.caustica.rt.pipeline.RtFreeResUpscalePipeline.create(ctx);
                 freeResUpscale.setImages(rrOutput.view, rrMid.view);
@@ -1422,14 +1478,20 @@ public final class RtComposite {
             // When DLSS-RR did not produce the display-res image (disabled, debug view, or a runtime
             // failure), bring the render-res trace up to display res with a linear blit so the display mapper
             // always has a display-res RT image. With RR off render == display, so this is a 1:1 copy.
+            // (The post-trace barrier above already made RT writes visible to TRANSFER_READ.)
             if (!rrDone) {
-                VulkanCommandEncoder.memoryBarrier(cmd, stack);
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "fallback upscale");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.upscale")) {
                     blitUpscale(cmd, stack, output, rrOutput);
                 }
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // rrOutput visible to exposure histogram
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR); // rrOutput visible to exposure/bloom/display
 
             EnhancedGpuTimings.mark(cmd,3,frameCounter);
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw
@@ -1443,7 +1505,13 @@ public final class RtComposite {
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.exposure")) {
                 exposure.record(ctx, cmd, stack, rrOutput);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR); // exposure image visible to bloom & display
 
             if(bloomTargetEnabled && bloomPipeline!=null) {
                 try(RtFrameStats.Scope ignored=RtFrameStats.FRAME.stage("frame.itrpBloom")) {
@@ -1463,14 +1531,18 @@ public final class RtComposite {
                         bloomTargetEnabled ? .035f*CausticaConfig.Rt.Look.BLOOM.value()+((flags&1)!=0?.5f:0f) : 0f,
                         frameInvViewProj, nightCelestial.x(), nightCelestial.y(), nightCelestial.z(), nightCelestial.w(),
                         nightStrength, nightTime, nightRain, mvPushMatrix);
+                // Single COMPUTE -> TRANSFER barrier covers both skyCoverOutput->skyCoverHistory and displayImage->dstImage.
+                barrier2(cmd, stack,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_TRANSFER_READ_BIT_KHR);
                 if (nightStrength > 0f) {
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack); // mask writes visible to the copy
                     VK10.vkCmdCopyImage(cmd, skyCoverOutput.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                             skyCoverHistory.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, displayW, displayH));
                 }
             }
             hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();
-            VulkanCommandEncoder.memoryBarrier(cmd, stack);
 
             EnhancedGpuTimings.mark(cmd,5,frameCounter);
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "copy composite to main target");
@@ -1478,7 +1550,6 @@ public final class RtComposite {
                 VK10.vkCmdCopyImage(cmd, displayImage.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                         dstImage, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, displayW, displayH));
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack);
             if (ctx.host().external() && gAlbedo != null) {
                 // OpenGL overlays (schematics, MiniHUD, ...) test against the traced depth (alpha). The traced
                 // images are stored bottom row first like OpenGL's (the picture itself is copied unflipped above).
@@ -1493,9 +1564,20 @@ public final class RtComposite {
                     flip.dstOffsets(1).set(gAlbedo.width, gAlbedo.height, 1);
                     VK10.vkCmdBlitImage(cmd, gAlbedo.image, VK10.VK_IMAGE_LAYOUT_GENERAL, sharedDepth,
                             VK10.VK_IMAGE_LAYOUT_GENERAL, flip, VK10.VK_FILTER_NEAREST);
-                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
                 }
             }
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_TRANSFER_READ_BIT_KHR);
             EnhancedGpuTimings.mark(cmd,6,frameCounter);
         }
         if (VK10.vkEndCommandBuffer(cmd) != VK10.VK_SUCCESS) {
@@ -1509,6 +1591,18 @@ public final class RtComposite {
         // Do not attach a merely reserved token: failed recording may never signal it. Once execute succeeds,
         // every owner in this frame's manifest is protected through the final overlay consumer.
         RtEntities.INSTANCE.markGraphicsUse(frameEntities, graphicsUse);
+    }
+
+    private static void barrier2(VkCommandBuffer cmd, MemoryStack stack,
+                                 long srcStage, long srcAccess, long dstStage, long dstAccess) {
+        VkMemoryBarrier2.Buffer barrier = VkMemoryBarrier2.calloc(1, stack);
+        barrier.get(0).sType$Default()
+                .srcStageMask(srcStage)
+                .srcAccessMask(srcAccess)
+                .dstStageMask(dstStage)
+                .dstAccessMask(dstAccess);
+        VkDependencyInfo dep = VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(barrier);
+        KHRSynchronization2.vkCmdPipelineBarrier2KHR(cmd, dep);
     }
 
     /**

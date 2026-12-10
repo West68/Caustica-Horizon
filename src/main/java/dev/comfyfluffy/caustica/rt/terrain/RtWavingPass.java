@@ -48,8 +48,6 @@ public final class RtWavingPass {
     private static final int PUSH_BYTES = 80;
     /** Always update sections within this distance (blocks) every frame so nearby mirror/water reflections stay live. */
     private static final double NEAR_ALWAYS_UPDATE_DIST = 16.0;
-    /** Beyond this distance (blocks), visible sections update on alternating frames by section coordinate parity. */
-    private static final double FAR_HALF_RATE_DIST = 24.0;
     /** Pad section AABB when testing the camera frustum to cover foliage sway amplitude and fast turns. */
     private static final float FRUSTUM_MARGIN = 2.0f;
     private static RtWavingPass instance;
@@ -59,7 +57,6 @@ public final class RtWavingPass {
     private final long layout, pipeline;
     private final long startNanos = System.nanoTime();
     private final FrustumIntersection frustum = new FrustumIntersection();
-    private int frameIndex = 0;
     private final List<RtAccel.PreparedBlas> refits = new ArrayList<>();
 
     private RtWavingPass(RtContext ctx, long layout, long pipeline) {
@@ -93,7 +90,6 @@ public final class RtWavingPass {
                             float rain, Matrix4fc viewProj) {
         float speed = 1f;
         float time = (float) (((System.nanoTime() - startNanos) * 1e-9) % 3600.0) * speed;
-        int frameParity = frameIndex++ & 1;
         boolean hasFrustum = viewProj != null;
         if (hasFrustum) {
             frustum.set(viewProj);
@@ -123,21 +119,20 @@ public final class RtWavingPass {
                             minY + 16f + FRUSTUM_MARGIN * 2f,
                             minZ + 16f + FRUSTUM_MARGIN * 2f);
                 }
-                // Data sections reach range + 40 blocks, but only active in-range/in-frustum ones are waved.
-                // The motion buffer is allocated uninitialized and the hit shader reads it for every data section,
-                // so each one gets a single rest pass (strength 0: rest positions, zero motion) when it first appears,
-                // and another rest pass when leaving active state so stale velocity never smears DLSS-RR.
+                // RtSectionBuilder.recordUpload already initializes positions=rest and disp=0, so a section that
+                // enters data range outside active waving needs no initial rest dispatch or BLAS refit. Only a
+                // previously active section transitioning out gets one rest pass to restore positions & zero motion.
                 if (!shouldWave) {
-                    if (!g.waveActive && g.waveInitialized) continue;
+                    if (!g.waveActive) {
+                        g.waveInitialized = true;
+                        continue;
+                    }
                     g.waveActive = false;
                     g.waveInitialized = true;
                     g.wavePrevTime = Float.NaN;
                 } else {
-                    if (distance > FAR_HALF_RATE_DIST && g.waveActive && g.waveInitialized
-                            && (((scx + scy + scz) & 1) != frameParity)) {
-                        // Far visible section: update on alternating frames, preserving waveActive and wavePrevTime.
-                        continue;
-                    }
+                    // Update every visible waving section every frame so per-vertex motion vectors (disp)
+                    // always match actual BLAS vertex displacement and never leave stale motion on static frames.
                     g.waveActive = true;
                     g.waveInitialized = true;
                 }
@@ -182,10 +177,8 @@ public final class RtWavingPass {
                     VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
                     VK_ACCESS_2_SHADER_READ_BIT);
             RtAccel.recordBlasBuilds(ctx, cmd, refits);
-            // Refit writes → the TLAS build reading these BLAS.
-            barrier(cmd, stack, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-                    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
-                    VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            // Caller (RtComposite) issues one shared AS_BUILD -> AS_BUILD|RT barrier after both waving refits
+            // and entity BLAS builds, allowing them to overlap on the GPU before the TLAS build.
             int n = refits.size();
             refits.clear();
             return n;

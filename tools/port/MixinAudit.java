@@ -35,6 +35,7 @@ public class MixinAudit {
         }
         System.out.println("checks: " + checks + ", problems: " + problems.size());
         problems.forEach(p -> System.out.println("  " + p));
+        if (!problems.isEmpty()) System.exit(1);
     }
 
     static List<String> listEntries(String json) {
@@ -135,6 +136,7 @@ public class MixinAudit {
                     checks++;
                     String n = (String) val(a, "value");
                     if (n == null || n.isEmpty()) n = strip(m.name, "get", "set", "is");
+                    auditAccessorType(name, m, n, target);
                     if (findField(target, n, null) == null)
                         problems.add(name + ": @Accessor field " + n + " missing in " + target.name);
                 } else if (kind.equals("Invoker")) {
@@ -142,7 +144,7 @@ public class MixinAudit {
                     String n = (String) val(a, "value");
                     if (n == null || n.isEmpty()) n = strip(m.name, "call", "invoke");
                     boolean ok = false;
-                    for (MethodNode tm : target.methods) if (tm.name.equals(n)) ok = true;
+                    for (MethodNode tm : target.methods) if (tm.name.equals(n) && (n.equals("<init>") || sameParams(tm.desc, m.desc) && compat(Type.getReturnType(m.desc), Type.getReturnType(tm.desc)))) ok = true;
                     if (!ok) problems.add(name + ": @Invoker method " + n + " missing in " + target.name);
                 } else if (INJECTORS.contains(kind)) {
                     List<String> sels = list(val(a, "method"));
@@ -161,8 +163,131 @@ public class MixinAudit {
                             problems.add(name + "." + m.name + ": @" + kind + " target method '" + sel + "' missing in " + target.name);
                     List<AnnotationNode> ats = new ArrayList<>(list(val(a, "at")));
                     for (AnnotationNode at : ats) auditAt(name + "." + m.name, kind, at, hit, target);
+                    auditHandler(name, m, kind, a, hit, ats, target);
                 }
             }
+    }
+
+    // ---- Handler descriptor checks (what Mixin enforces at apply time: "Invalid descriptor on ...") ----
+
+    /** Primitives/void must match exactly; reference types are accepted loosely (supertypes, generics). */
+    static boolean compat(Type h, Type e) {
+        if (h.getSort() < Type.ARRAY || e.getSort() < Type.ARRAY) return h.equals(e);
+        return true;
+    }
+
+    static boolean sameParams(String a, String b) {
+        Type[] x = Type.getArgumentTypes(a), y = Type.getArgumentTypes(b);
+        if (x.length != y.length) return false;
+        for (int i = 0; i < x.length; i++) if (!compat(x[i], y[i])) return false;
+        return true;
+    }
+
+    static String descOf(List<Type> params, Type ret) {
+        StringBuilder sb = new StringBuilder("(");
+        for (Type t : params) sb.append(t.getDescriptor());
+        return sb.append(')').append(ret.getDescriptor()).toString();
+    }
+
+    /** Handler params must start with the expected list (extra trailing params = captured locals / extras). */
+    static boolean prefixMatches(Type[] hp, List<Type> exp, boolean strict) {
+        if (hp.length < exp.size()) return false;
+        for (int i = 0; i < exp.size(); i++) if (strict ? !hp[i].equals(exp.get(i)) : !compat(hp[i], exp.get(i))) return false;
+        return true;
+    }
+
+    static void auditHandler(String name, MethodNode h, String kind, AnnotationNode a, List<MethodNode> hit,
+            List<AnnotationNode> ats, ClassNode target) {
+        if (hit.isEmpty()) return;
+        checks++;
+        String where = name + "." + h.name;
+        Type[] hp = Type.getArgumentTypes(h.desc);
+        Type hr = Type.getReturnType(h.desc);
+        if (kind.equals("Inject")) {
+            List<String> expected = new ArrayList<>();
+            for (MethodNode tm : hit) {
+                List<Type> exp = new ArrayList<>(List.of(Type.getArgumentTypes(tm.desc)));
+                boolean isVoid = Type.getReturnType(tm.desc).getSort() == Type.VOID;
+                exp.add(Type.getObjectType(isVoid ? "org/spongepowered/asm/mixin/injection/callback/CallbackInfo"
+                        : "org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable"));
+                if (hr.getSort() == Type.VOID && prefixMatches(hp, exp, true)) return;
+                // Mixin also accepts the "simple" descriptor: just the CallbackInfo(Returnable), no target args.
+                if (hr.getSort() == Type.VOID && hp.length == 1 && hp[0].equals(exp.get(exp.size() - 1))) return;
+                expected.add(tm.name + " -> " + descOf(exp, Type.VOID_TYPE));
+            }
+            problems.add(where + ": @Inject invalid descriptor " + h.desc + ", expected " + String.join(" | ", expected));
+            return;
+        }
+        if (kind.equals("ModifyVariable") || kind.equals("ModifyExpressionValue")) {
+            if (hp.length < 1 || !compat(hp[0], hr))
+                problems.add(where + ": @" + kind + " handler must be (T,...)T but is " + h.desc);
+            return;
+        }
+        if (kind.equals("ModifyReturnValue")) {
+            boolean ok = hp.length >= 1 && compat(hp[0], hr);
+            boolean any = false;
+            for (MethodNode tm : hit) if (compat(hr, Type.getReturnType(tm.desc))) any = true;
+            if (!ok || !any) problems.add(where + ": @ModifyReturnValue handler " + h.desc + " does not match target return type");
+            return;
+        }
+        if (kind.equals("ModifyArgs")) {
+            if (hp.length < 1 || !hp[0].getInternalName().equals("org/spongepowered/asm/mixin/injection/invoke/arg/Args") || hr.getSort() != Type.VOID)
+                problems.add(where + ": @ModifyArgs handler must be (Args,...)V but is " + h.desc);
+            return;
+        }
+        if (!(kind.equals("Redirect") || kind.equals("WrapOperation") || kind.equals("WrapWithCondition") || kind.equals("ModifyArg"))) return;
+        for (AnnotationNode at : ats) {
+            String value = (String) val(at, "value"), tgt = (String) val(at, "target");
+            if (!"INVOKE".equals(value) || tgt == null) continue;
+            int semi = tgt.indexOf(';'), par = tgt.indexOf('(');
+            if (semi < 0 || par < 0) continue;
+            String owner = tgt.substring(1, semi), mname = tgt.substring(semi + 1, par), mdesc = tgt.substring(par);
+            MethodInsnNode call = null;
+            for (MethodNode tm : hit) for (AbstractInsnNode insn : tm.instructions)
+                if (call == null && insn instanceof MethodInsnNode mi && mi.name.equals(mname) && mi.desc.equals(mdesc)) call = mi;
+            if (call == null) continue; // already reported by auditAt
+            Type[] cargs = Type.getArgumentTypes(mdesc);
+            Type cret = Type.getReturnType(mdesc);
+            boolean isStatic = call.getOpcode() == org.objectweb.asm.Opcodes.INVOKESTATIC;
+            List<Type> exp = new ArrayList<>();
+            if (!isStatic) exp.add(Type.getObjectType(call.owner));
+            exp.addAll(List.of(cargs));
+            String ctx = " for " + owner.substring(owner.lastIndexOf('/') + 1) + "." + mname + mdesc;
+            if (kind.equals("ModifyArg")) {
+                Object idx = val(at, "index");
+                Object midx = val(a, "index");
+                int index = midx instanceof Integer i ? i : -1;
+                if (hp.length < 1 || !compat(hp[0], hr) || (index >= 0 && (index >= cargs.length || !compat(hp[0], cargs[index]))))
+                    problems.add(where + ": @ModifyArg handler " + h.desc + " mismatches argument" + (index >= 0 ? " #" + index : "") + ctx);
+            } else if (kind.equals("Redirect")) {
+                if (!prefixMatches(hp, exp, false) || !compat(hr, cret))
+                    problems.add(where + ": @Redirect invalid descriptor " + h.desc + ", expected " + descOf(exp, cret) + ctx);
+            } else if (kind.equals("WrapWithCondition")) {
+                if (!prefixMatches(hp, exp, false) || hr.getSort() != Type.BOOLEAN)
+                    problems.add(where + ": @WrapWithCondition invalid descriptor " + h.desc + ", expected " + descOf(exp, Type.BOOLEAN_TYPE) + ctx);
+            } else { // WrapOperation: (recv, args..., Operation, extras...) R
+                boolean ok = hp.length > exp.size() && prefixMatches(hp, exp, false)
+                        && hp[exp.size()].getInternalName().equals("com/llamalad7/mixinextras/injector/wrapoperation/Operation")
+                        && compat(hr, cret);
+                if (!ok) {
+                    List<Type> e2 = new ArrayList<>(exp);
+                    e2.add(Type.getObjectType("com/llamalad7/mixinextras/injector/wrapoperation/Operation"));
+                    problems.add(where + ": @WrapOperation invalid descriptor " + h.desc + ", expected " + descOf(e2, cret) + ctx);
+                }
+            }
+        }
+    }
+
+    static void auditAccessorType(String name, MethodNode m, String field, ClassNode target) {
+        FieldNode f = findField(target, field, null);
+        if (f == null) return;
+        Type ft = Type.getType(f.desc);
+        Type[] hp = Type.getArgumentTypes(m.desc);
+        Type hr = Type.getReturnType(m.desc);
+        boolean getter = hp.length == 0 && compat(hr, ft);
+        boolean setter = hp.length == 1 && compat(hp[0], ft) && hr.getSort() == Type.VOID;
+        if (!getter && !setter)
+            problems.add(name + "." + m.name + ": @Accessor " + m.desc + " does not match field " + field + ":" + f.desc + " in " + target.name);
     }
 
     static String strip(String n, String... prefixes) {

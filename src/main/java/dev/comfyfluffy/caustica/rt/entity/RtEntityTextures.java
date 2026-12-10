@@ -138,8 +138,8 @@ public final class RtEntityTextures {
             ?RtMaterialRegistry.INSTANCE.resolveEntityTexture(textureLocation(renderType), stochasticAlpha)
             :RtMaterialRegistry.INSTANCE.entityFallbackId(stochasticAlpha);
         Object setup=((RenderTypeAccessor)renderType).caustica$state();
-        var pipeline=((RenderSetupAccessor)setup).caustica$pipeline();
-        String pass=pipeline.getLocation().toString();String name=texture==null?"":texture.toString();
+        var pipeline=RtEntityCollector.pipelineOf(setup);
+        String pass=pipeline!=null?pipeline.getLocation().toString():"";String name=texture==null?"":texture.toString();
         boolean brightOnly=name.contains("/blaze")||name.contains("magmacube")||name.contains("magma_cube");
         boolean additive=pass.contains("eyes")||pass.contains("energy_swirl")||pass.contains("glint");
         boolean crystal=name.contains("end_crystal")&&!name.contains("beam");

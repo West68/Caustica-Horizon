@@ -253,7 +253,11 @@ final class LitematicaMaterials {
     private static final BindGroupLayout DEPTH_FILL_LAYOUT=BindGroupLayout.builder().withSampler("CeDepth").build();
     private static final RenderPipeline DEPTH_FILL=RenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.GLOBALS_SNIPPET)
             .withLocation("pipeline/caustica_rt_depth_fill")
+            //? if <26.4 {
             .withVertexShader("core/screenquad")
+            //?} else {
+            /*.withVertexShader("core/screentriangle")
+            *///?}
             .withFragmentShader(Identifier.fromNamespaceAndPath("caustica","rt_depth_fill"))
             .withBindGroupLayout(DEPTH_FILL_LAYOUT)
             //? if <26.4 {

@@ -410,45 +410,65 @@ vec3 tonemapHdr(vec3 hdr, float exposure, vec2 uv) {
     return vec3(pqEncode(nits2020.r), pqEncode(nits2020.g), pqEncode(nits2020.b));
 }
 
+shared vec3 sRtTile[18][18];
+
 void main() {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outputImage);
+    bool sharpenOn = pc.detailSharpen > 0.0;
+    if (sharpenOn) {
+        // Cooperatively cache the 16x16 workgroup + 1px halo so the 3x3 detail-sharpen tent avoids
+        // 8 redundant global imageLoads per pixel (uniform branch: all threads in the workgroup enter).
+        ivec2 tileOrigin = ivec2(gl_WorkGroupID.xy) * 16 - 1;
+        for (uint idx = gl_LocalInvocationIndex; idx < 324u; idx += 256u) {
+            uint ty = idx / 18u;
+            uint tx = idx - ty * 18u;
+            ivec2 coord = clamp(tileOrigin + ivec2(int(tx), int(ty)), ivec2(0), size - 1);
+            sRtTile[ty][tx] = imageLoad(rtImage, coord).rgb;
+        }
+        barrier();
+    }
     if (pix.x >= size.x || pix.y >= size.y) {
         return;
     }
 
-    vec4 rt = imageLoad(rtImage, pix);
+    vec3 rtRgb = sharpenOn
+            ? sRtTile[gl_LocalInvocationID.y + 1u][gl_LocalInvocationID.x + 1u]
+            : imageLoad(rtImage, pix).rgb;
     float exposure = max(imageLoad(exposureImage, ivec2(0)).r, 0.0);
     vec2 uv = (vec2(pix) + 0.5) / vec2(size);
     // Dark-sky site: at night the directly visible sky glow is dimmed so the Milky Way and stars stand
     // out. Sky pixels only and only the faint glow (the moon and moonlit clouds keep their brightness);
     // terrain and its lighting are untouched, so night-time visibility stays the same.
-    vec3 hdr=rt.rgb;
+    vec3 hdr = rtRgb;
+    bool hdrModified = false;
     if (pc.night.x > 0.0) {
         float cover = stableSkyCoverage(pix, size, uv);
         imageStore(coverOutput, pix, vec4(cover));
         if (cover > 0.0) {
-            float glow = dot(rt.rgb, vec3(0.2126, 0.7152, 0.0722)) * exposure;
+            float glow = dot(rtRgb, vec3(0.2126, 0.7152, 0.0722)) * exposure;
             float darken = 0.72 * pc.night.x * cover * (1.0 - smoothstep(0.25, 0.9, glow));
-            hdr = rt.rgb * (1.0 - darken) + nightSky(pix, size, cover);
+            hdr = rtRgb * (1.0 - darken) + nightSky(pix, size, cover);
+            hdrModified = true;
         }
     }
-    if(pc.itrpLook!=0 && pc.grade1.w>0.0)
+    if(pc.itrpLook!=0 && pc.grade1.w>0.0) {
         hdr=mix(hdr,textureLod(bloomImage,uv,0.0).rgb,clamp(pc.grade1.w,0.0,1.0));
+        hdrModified = true;
+    }
     vec3 ldr = tonemap(hdr, exposure, uv);
-    if (pc.detailSharpen > 0.0) {
+    if (sharpenOn) {
         // ITRP/PTGI detail sharpen in display space: compare against the 3x3 tent of the neighbours (edges
         // 1/6, corners 1/12), clamp the difference to +-0.003 and apply it along the colour direction scaled
         // by sqrt(luminance), so flat areas and the sky stay untouched and only fine texture gains contrast.
-        vec3 around = vec3(0.0);
-        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-            if (x == 0 && y == 0) continue;
-            float w = (x == 0 || y == 0) ? (1.0 / 6.0) : (1.0 / 12.0);
-            around += imageLoad(rtImage, clamp(pix + ivec2(x, y), ivec2(0), size - 1)).rgb * w;
-        }
+        int lx = int(gl_LocalInvocationID.x) + 1;
+        int ly = int(gl_LocalInvocationID.y) + 1;
+        vec3 around = (sRtTile[ly - 1][lx] + sRtTile[ly + 1][lx] + sRtTile[ly][lx - 1] + sRtTile[ly][lx + 1]) * (1.0 / 6.0)
+                + (sRtTile[ly - 1][lx - 1] + sRtTile[ly - 1][lx + 1] + sRtTile[ly + 1][lx - 1] + sRtTile[ly + 1][lx + 1]) * (1.0 / 12.0);
         vec3 aroundLdr = tonemap(around, exposure, uv);
         // Bloom is low frequency: compare the un-bloomed centre so the glow itself is not 'sharpened'.
-        float delta = clamp(dot(tonemap(rt.rgb, exposure, uv) - aroundLdr, vec3(1.0 / 3.0)), -0.003, 0.003);
+        vec3 centerLdr = hdrModified ? tonemap(rtRgb, exposure, uv) : ldr;
+        float delta = clamp(dot(centerLdr - aroundLdr, vec3(1.0 / 3.0)), -0.003, 0.003);
         float luma = dot(ldr, vec3(0.2126, 0.7152, 0.0722));
         ldr = clamp(ldr + delta * 6.3 * pc.detailSharpen * sqrt(max(luma, 0.0)) * normalize(ldr + 1e-8), 0.0, 1.0);
     }

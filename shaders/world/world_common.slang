@@ -217,6 +217,9 @@ public static const uint DH_HIT_MARK = 0xFFFFD4D4u;
 // Trace-input-only alias. Closest hit consumes this before replacing flags with hit material data.
 // Hit-only visibility lanes may reuse the bit; every new radiance ray resets flags first.
 public static const uint PAYLOAD_REFLECTION_GUIDE = 256u;
+// Trace-input-only alias: caller will not read payload.motionPrev, so closest-hit skips per-vertex
+// displacement fetches on indirect bounces and radiance-cache updates.
+public static const uint PAYLOAD_SKIP_MOTION = 512u;
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // Miss-input only: this ray is building the sky LUT, so the miss must evaluate the exact sky.
 public static const uint PAYLOAD_SKY_LUT_BUILD = 0x80000000u;

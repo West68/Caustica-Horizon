@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -314,8 +315,8 @@ public final class RtEntityCapture implements VertexConsumer {
             pose.transformPosition(p.x(), p.y(), p.z(), scratch);
             long uv = quad.packedUV(i);
             qx[n] = scratch.x; qy[n] = scratch.y; qz[n] = scratch.z;
-            qu[n] = Float.intBitsToFloat((int) (uv >>> 32));
-            qv[n] = Float.intBitsToFloat((int) uv);
+            qu[n] = UVPair.unpackU(uv);
+            qv[n] = UVPair.unpackV(uv);
             qnx[n] = 0f; qny[n] = 0f; qnz[n] = 0f; // no authored normal → emitQuad falls back to geometric
             qcol[n] = color;
             if (++n == 4) {
@@ -333,7 +334,7 @@ public final class RtEntityCapture implements VertexConsumer {
             qx[n]=m.m00()*p.x()+m.m10()*p.y()+m.m20()*p.z()+m.m30();
             qy[n]=m.m01()*p.x()+m.m11()*p.y()+m.m21()*p.z()+m.m31();
             qz[n]=m.m02()*p.x()+m.m12()*p.y()+m.m22()*p.z()+m.m32();
-            long packed=quad.packedUV(i);float u=Float.intBitsToFloat((int)(packed>>>32)),v=Float.intBitsToFloat((int)packed);
+            long packed=quad.packedUV(i);float u=UVPair.unpackU(packed),v=UVPair.unpackV(packed);
             qu[n]=sprite==null?u:(u-sprite.getU0())/(sprite.getU1()-sprite.getU0());
             qv[n]=sprite==null?v:(v-sprite.getV0())/(sprite.getV1()-sprite.getV0());
             qnx[n]=qny[n]=qnz[n]=0;qcol[n]=baseColor;
@@ -344,7 +345,8 @@ public final class RtEntityCapture implements VertexConsumer {
                 quadUv(quad,2,true),quadUv(quad,2,false),quadUv(quad,3,true),quadUv(quad,3,false));
     }
     private static float quadUv(BakedQuad q,int i,boolean u) {
-        return Float.intBitsToFloat((int)(u?q.packedUV(i)>>>32:q.packedUV(i)));
+        long packed=q.packedUV(i);
+        return u?UVPair.unpackU(packed):UVPair.unpackV(packed);
     }
     private int packedEffectUv(int vertex) {
         return (Float.floatToFloat16(uvList.getFloat(vertex*2))&65535)

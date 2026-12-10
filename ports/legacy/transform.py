@@ -95,8 +95,8 @@ class Port:
 
 def composite(p):
     # HDR10 through the Vulkan presenter: its PQ world image goes to the present slot (extvk/ExtVkHdr).
-    p.sub("            hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();\n            VulkanCommandEncoder.memoryBarrier(cmd, stack);\n",
-          "            hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();\n            VulkanCommandEncoder.memoryBarrier(cmd, stack);\n"
+    p.sub("            hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();\n",
+          "            hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();\n"
           "            if (hdrWrittenThisFrame) dev.comfyfluffy.caustica.extvk.ExtVk.hdrCopy(cmd, hdrDisplayImage.image, displayW, displayH);\n")
     p.sub("import net.minecraft.client.Minecraft;\n", "import net.minecraft.client.Minecraft;\n"
           "import dev.comfyfluffy.caustica.legacy.LegacyGame;\nimport dev.comfyfluffy.caustica.legacy.LegacyTextures;\n")

@@ -9,10 +9,14 @@ import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.CommandEncoderAccessor;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.KHRDynamicRendering;
+import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
+import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkClearValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
+import org.lwjgl.vulkan.VkMemoryBarrier2;
 import org.lwjgl.vulkan.VkOffset2D;
 import org.lwjgl.vulkan.VkRect2D;
 import org.lwjgl.vulkan.VkRenderingAttachmentInfo;
@@ -141,16 +145,34 @@ public final class RtWorldOverlay {
         var encoder = ctx.host().commands();
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // host vertex writes visible
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_HOST_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_HOST_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT_KHR); // host vertex writes visible
 
             long overlayView = overlayImage.view;
             beginColorRendering(cmd, stack, overlayView, width, height, true); // clear to transparent once
             endRendering(cmd);
-            VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR);
 
             for (RtOverlayFeature f : ready) {
                 f.record(cmd, overlayView, width, height);
-                VulkanCommandEncoder.memoryBarrier(cmd, stack); // this feature's writes visible to the next / final composite
+                barrier2(cmd, stack,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR,
+                        KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR
+                                | KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR,
+                        KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR
+                                | KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR
+                                | KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR); // feature writes visible to next / final composite
             }
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world overlay UI composite")) {
@@ -161,7 +183,17 @@ public final class RtWorldOverlay {
                 VK10.vkCmdDraw(cmd, 3, 1, 0, 0);
                 endRendering(cmd);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // this composite's writes visible to whatever presents next
+            barrier2(cmd, stack,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR,
+                    KHRSynchronization2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
+                            | KHRSynchronization2.VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+                    KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_SHADER_READ_BIT_KHR
+                            | KHRSynchronization2.VK_ACCESS_2_TRANSFER_READ_BIT_KHR); // composite writes visible to whatever presents next
         }
         if (VK10.vkEndCommandBuffer(cmd) != VK10.VK_SUCCESS) {
             throw new IllegalStateException("vkEndCommandBuffer(world overlay) failed");
@@ -210,7 +242,7 @@ public final class RtWorldOverlay {
         renderArea.extent().set(width, height);
         VkRenderingInfo renderingInfo = VkRenderingInfo.calloc(stack).sType$Default()
                 .renderArea(renderArea).layerCount(1).pColorAttachments(colorAttach);
-        KHRDynamicRendering.vkCmdBeginRenderingKHR(cmd, renderingInfo);
+        cmdBeginRendering(cmd, renderingInfo);
 
         VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
         viewport.get(0).x(0).y(0).width(width).height(height).minDepth(0f).maxDepth(1f);
@@ -245,7 +277,7 @@ public final class RtWorldOverlay {
         renderArea.extent().set(width, height);
         VkRenderingInfo renderingInfo = VkRenderingInfo.calloc(stack).sType$Default()
                 .renderArea(renderArea).layerCount(1).pColorAttachments(colorAttach);
-        KHRDynamicRendering.vkCmdBeginRenderingKHR(cmd, renderingInfo);
+        cmdBeginRendering(cmd, renderingInfo);
 
         VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
         viewport.get(0).x(0).y(0).width(width).height(height).minDepth(0f).maxDepth(1f);
@@ -257,7 +289,35 @@ public final class RtWorldOverlay {
     }
 
     static void endRendering(VkCommandBuffer cmd) {
-        KHRDynamicRendering.vkCmdEndRenderingKHR(cmd);
+        if (cmd.getCapabilities().Vulkan13) {
+            VK13.vkCmdEndRendering(cmd);
+        } else if (cmd.getCapabilities().VK_KHR_dynamic_rendering) {
+            KHRDynamicRendering.vkCmdEndRenderingKHR(cmd);
+        } else {
+            throw new IllegalStateException("Dynamic rendering requires Vulkan 1.3 or VK_KHR_dynamic_rendering");
+        }
+    }
+
+    static void barrier2(VkCommandBuffer cmd, MemoryStack stack,
+                         long srcStage, long srcAccess, long dstStage, long dstAccess) {
+        VkMemoryBarrier2.Buffer barrier = VkMemoryBarrier2.calloc(1, stack);
+        barrier.get(0).sType$Default()
+                .srcStageMask(srcStage)
+                .srcAccessMask(srcAccess)
+                .dstStageMask(dstStage)
+                .dstAccessMask(dstAccess);
+        KHRSynchronization2.vkCmdPipelineBarrier2KHR(cmd,
+                VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(barrier));
+    }
+
+    private static void cmdBeginRendering(VkCommandBuffer cmd, VkRenderingInfo renderingInfo) {
+        if (cmd.getCapabilities().Vulkan13) {
+            VK13.vkCmdBeginRendering(cmd, renderingInfo);
+        } else if (cmd.getCapabilities().VK_KHR_dynamic_rendering) {
+            KHRDynamicRendering.vkCmdBeginRenderingKHR(cmd, renderingInfo);
+        } else {
+            throw new IllegalStateException("Dynamic rendering requires Vulkan 1.3 or VK_KHR_dynamic_rendering");
+        }
     }
 
     private static long vkImageView(GpuTextureView view) {

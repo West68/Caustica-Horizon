@@ -366,7 +366,8 @@ public final class RtVideoOptions {
         // literal 0.1 left torches in hand nearly dark indoors. The held light stays at Caustica's 1.0.
         new PresetValue(CausticaConfig.Rt.Visuals.EMISSION, 8f),              // SPHERELIGHT_BRIGHTNESS=10
         // Sun size is NOT taken from ITRP (its disc is drawn differently); keep Caustica's default.
-        new PresetValue(CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS, CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS.defaultValue()),
+        // null resets to defaultValue() without re-applying FloatSetting's degrees->radians transform.
+        new PresetValue(CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS, null),
         new PresetValue(CausticaConfig.Rt.Visuals.END_NEBULA, false),           // the End without the nebula
         new PresetValue(CausticaConfig.Rt.Material.PARALLAX, 2));             // PARALLAX_MODE=2
 
@@ -389,10 +390,14 @@ public final class RtVideoOptions {
         return s.tomlPath().startsWith("look.") || s.tomlPath().startsWith("clouds.") || s.tomlPath().startsWith("exposure.");
     }
 
-    private static boolean matchesItrpSelect() {
+    static boolean matchesItrpSelect() {
         if (!CausticaConfig.Rt.Look.ITRP.value()) return false;
         java.util.Set<RuntimeSetting<?>> touched = new java.util.HashSet<>();
-        for (PresetValue p : ITRP_SELECT) { touched.add(p.setting()); if (!same(p.setting().get(), p.value())) return false; }
+        for (PresetValue p : ITRP_SELECT) {
+            touched.add(p.setting());
+            Object expected = p.value() != null ? p.value() : p.setting().defaultValue();
+            if (!same(p.setting().get(), expected)) return false;
+        }
         return CausticaConfig.settings().stream().filter(s -> presetScope(s) && !touched.contains(s)
                 && !s.tomlPath().equals("look.itrp") && !s.tomlPath().equals("clouds.mode"))
             .allMatch(s -> same(s.get(), s.defaultValue()));
@@ -423,7 +428,11 @@ public final class RtVideoOptions {
             if (s.tomlPath().startsWith("look.") || s.tomlPath().startsWith("clouds.") || s.tomlPath().startsWith("exposure.")) s.set(null);
         CausticaConfig.Rt.Look.ITRP.set(itrp);
         CausticaConfig.Rt.Clouds.MODE.set(itrp?2:0);
-        if (preset.equals("itrp_select")) for (PresetValue p : ITRP_SELECT) ((RuntimeSetting) p.setting()).set(p.value());
+        if (preset.equals("itrp_select")) {
+            for (PresetValue p : ITRP_SELECT) {
+                if (p.value() != null) ((RuntimeSetting) p.setting()).set(p.value());
+            }
+        }
         if (preset.equals("itrp")) for (PresetValue p : PTGI_WATER) ((RuntimeSetting) p.setting()).set(p.value());
         CausticaConfig.save();
     }
