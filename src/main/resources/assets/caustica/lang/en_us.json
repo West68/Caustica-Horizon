@@ -215,7 +215,7 @@
   "caustica.enhanced.param.torchBrightness": "Torch brightness multiplier",
   "caustica.enhanced.param.torchBrightness.tooltip": "Scales torch emission and indirect lighting without changing exposure. 1 matches the previous version; default 2.",
   "caustica.enhanced.dhLods": "Distant Horizons LODs",
-  "caustica.enhanced.dhLods.tooltip": "Requires DH 3.3.3. Native raster LODs share Caustica fog, exposure and reconstruction; no far TLAS.",
+  "caustica.enhanced.dhLods.tooltip": "Supports DH 3.2.0, 3.3.3 and 3.4.x. Distant LODs are captured from DH and ray traced by Caustica, sharing its fog, exposure and reconstruction.",
   "caustica.enhanced.dhSecondary": "DH distant reflections/occlusion (depth approximation)",
   "caustica.enhanced.dhSecondary.tooltip": "Reuse visible LOD depth for first-segment reflections/GI and occlusion. Offscreen/hidden LODs are unavailable. No far TLAS; extra GPU cost is unmeasured. Can be disabled independently.",
   "caustica.options.rt.fg.restartMfg": "%sx MFG (restart Minecraft to activate)",
@@ -290,6 +290,8 @@
   "caustica.enhanced.heldRadius.tooltip": "Reach of the light from the item in your hand, in blocks.",
   "caustica.enhanced.heldShadowFloor": "Held light shadow floor",
   "caustica.enhanced.heldShadowFloor.tooltip": "How dark the held light gets in fully shadowed spots.",
+  "caustica.enhanced.heldSelfShadow": "Held Light Self Shadow",
+  "caustica.enhanced.heldSelfShadow.tooltip": "Off (default): your own body never blocks your held light.\nOn: your body casts shadows from the torch in your hand. The light keeps a 0.5-block gap so the hand and held item do not swallow it; blockers that close to the light are ignored. In first person this needs your body to be captured (e.g. a first-person model mod).",
   "caustica.enhanced.heldSoftness": "Held light softness",
   "caustica.enhanced.heldSoftness.tooltip": "Edge softness of the held light.",
   "caustica.enhanced.highlightSoftness": "Highlight softness",
@@ -535,6 +537,8 @@
   "caustica.enhanced.glassReflection.1": "Standard",
   "caustica.enhanced.glassReflection.2": "Mirror (High-End)",
   "caustica.enhanced.glassReflection.tooltip": "Off: glass traces no reflections; faster.\nStandard: reflects the sky and, at an angle, sunlit and glowing objects.\nMirror: reflects the whole scene, including objects in shadow or lit by held light, with a faint reflection even head-on. Traces several extra rays per glass pixel, so it costs FPS.\nAlso applies to ice, slime and other see-through blocks.",
-  "caustica.enhanced.refraction": "Glass & Water Refraction",
-  "caustica.enhanced.refraction.tooltip": "On: glass and water bend rays by physical IOR with underwater caustics and internal reflection.\nOff (Faster, ITRP-style): keeps crisp surface Fresnel reflections, clean straight transmission, and shallow water absorption/tint while skipping IOR ray bending, internal reflection loops, and extra refraction guide traces."
+  "caustica.enhanced.waterRefraction": "Water Refraction",
+  "caustica.enhanced.waterRefraction.tooltip": "On: water bends rays by physical IOR, with underwater caustics and light shafts.\nOff (faster): keeps crisp Fresnel reflections, straight transmission and water absorption/tint; the DLSS-RR water guide path stays stable (no river smearing).",
+  "caustica.enhanced.glassRefraction": "Glass Refraction",
+  "caustica.enhanced.glassRefraction.tooltip": "On: glass bends rays by physical IOR, including internal reflection.\nOff (faster): keeps the crisp entry-face Fresnel reflection and straight, tinted transmission."
 }

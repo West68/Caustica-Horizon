@@ -917,7 +917,8 @@ public final class RtEntities {
             // Server holograms are separate entities and bypass the ordinary name tag overlay.
             if (!nameTags && entity instanceof net.minecraft.world.entity.Display.TextDisplay) continue;
             boolean firstPersonSelf = entity == cameraEntity && firstPerson;
-            int mask = LightOwnerMask.receiver(firstPersonSelf ? MASK_SECONDARY | MASK_WATER_BODY : MASK_ALL, entity == mc.player);
+            int mask = LightOwnerMask.receiver(firstPersonSelf ? MASK_SECONDARY | MASK_WATER_BODY : MASK_ALL, entity == mc.player,
+                    dev.comfyfluffy.caustica.CausticaConfig.Rt.Visuals.HELD_SELF_SHADOW.value());
             double ix;
             double iy;
             double iz;
@@ -2457,7 +2458,7 @@ public final class RtEntities {
         MemoryUtil.memPutFloat(entry + 44, 0f);
         MemoryUtil.memPutInt(entry + 48, 0);
         MemoryUtil.memPutInt(entry + 52, bucketTris[RtAccel.ENTITY_BUCKET_OPAQUE]);
-        MemoryUtil.memPutInt(entry + 56, (mask & LightOwnerMask.HELD_SHADOW) == 0 ? 1 : 0);
+        MemoryUtil.memPutInt(entry + 56, LightOwnerMask.owner(mask) ? 1 : 0);
         MemoryUtil.memPutInt(entry + 60, 0);
     }
 

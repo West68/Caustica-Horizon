@@ -35,10 +35,14 @@ public abstract class VulkanInstanceMixin {
 	@Inject(method = "<init>(IZZ)V", at = @At("HEAD"))
 	private static void caustica$initializeStreamline(int debugVerbosity, boolean wantsDebugLabels, boolean validation,
 			CallbackInfo ci) {
-	//?} else {
+	//?} else if <26.4.1 {
 	/*@Inject(method = "<init>(Ljava/lang/String;IIZZ)V", at = @At("HEAD"))
 	private static void caustica$initializeStreamline(String applicationName, int applicationVersion,
 			int debugVerbosity, boolean wantsDebugLabels, boolean validation, CallbackInfo ci) {
+	*///?} else {
+	/*@Inject(method = "<init>(Ljava/lang/String;IIZ)V", at = @At("HEAD")) // 26.4.1 删掉了构造参数 wantsDebugLabels
+	private static void caustica$initializeStreamline(String applicationName, int applicationVersion,
+			int debugVerbosity, boolean validation, CallbackInfo ci) {
 	*///?}
 		// Streamline's manual-hooking preference must be established before the first Vulkan API call.
 		StreamlineRuntime.initializeForVulkan();
@@ -47,8 +51,10 @@ public abstract class VulkanInstanceMixin {
 	@org.spongepowered.asm.mixin.injection.Redirect(
 			//? if <26.4 {
 			method = "<init>(IZZ)V",
-			//?} else {
+			//?} else if <26.4.1 {
 			/*method = "<init>(Ljava/lang/String;IIZZ)V",
+			*///?} else {
+			/*method = "<init>(Ljava/lang/String;IIZ)V",
 			*///?}
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/VK12;vkCreateInstance(Lorg/lwjgl/vulkan/VkInstanceCreateInfo;Lorg/lwjgl/vulkan/VkAllocationCallbacks;Lorg/lwjgl/PointerBuffer;)I"))
@@ -68,9 +74,13 @@ public abstract class VulkanInstanceMixin {
 	//? if <26.4 {
 	private void caustica$addColorSpaceExtension(int debugVerbosity, boolean wantsDebugLabels, boolean validation,
 			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
-	//?} else {
+	//?} else if <26.4.1 {
 	/*private void caustica$addColorSpaceExtension(String applicationName, int applicationVersion,
 			int debugVerbosity, boolean wantsDebugLabels, boolean validation,
+			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
+	*///?} else {
+	/*private void caustica$addColorSpaceExtension(String applicationName, int applicationVersion,
+			int debugVerbosity, boolean validation,
 			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
 	*///?}
 		if (availableExtensions.contains(SWAPCHAIN_COLORSPACE)) {

@@ -120,8 +120,12 @@ public static const uint FRAME_FLAG_DISABLE_ORE_EMISSION = 65536u;
 public static const uint FRAME_FLAG_COLORED_BLOCK_LIGHTS = 1u << 23;
 // Frame flag bits 24-25: glass reflections, 0 off / 1 standard / 2 mirror.
 public static const uint FRAME_GLASS_REFLECTION_SHIFT = 24u;
-// Frame flag bit 26: disable physical IOR refraction for glass and water (keep Fresnel reflections + straight transmission).
-public static const uint FRAME_FLAG_NO_REFRACTION = 1u << 26;
+// 帧标志 bit 26：关闭水的物理折射（保留菲涅尔反射与直线透射，水面 DLSS-RR 引导走统一补查路径）。
+public static const uint FRAME_FLAG_NO_WATER_REFRACTION = 1u << 26;
+// 帧标志 bit 27：关闭玻璃的物理折射（保留入射面菲涅尔反射与直线透射染色）。
+public static const uint FRAME_FLAG_NO_GLASS_REFRACTION = 1u << 27;
+// 帧标志 bit 29：手持光源允许玩家本体投影（阴影射线在光源端留出 HELD_SELF_SHADOW_CLEARANCE 空隙）。
+public static const uint FRAME_FLAG_HELD_SELF_SHADOW = 1u << 29;
 // Two bits inside the authored emission strength field: only valid without OVERRIDE_EMISSION.
 public static const uint MATERIAL_COLORED_LIGHT_SHIFT = 13u;
 public static const uint MATERIAL_FEATURE_SNOW = 32768u;

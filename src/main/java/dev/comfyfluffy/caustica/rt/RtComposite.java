@@ -1131,7 +1131,9 @@ public final class RtComposite {
             if (!CausticaConfig.Rt.Diagnostics.ONE_SIDED_PLANTS.value()) flags |= 1 << 21; // world.rahit: A/B off
             if (CausticaConfig.Rt.Visuals.COLORED_BLOCK_LIGHTS.value()) flags |= 1 << 23; // world.rchit: redstone/emerald/lapis blocks emit
             flags |= CausticaConfig.Rt.Visuals.GLASS_REFLECTION.value() << 24; // world.rgen, bits 24-25: 0 off, 1 standard, 2 mirror
-            if (!CausticaConfig.Rt.Visuals.REFRACTION.value()) flags |= 1 << 26; // world.rgen: disable glass/water IOR refraction
+            if (!CausticaConfig.Rt.Visuals.WATER_REFRACTION.value()) flags |= 1 << 26; // world.rgen: 关闭水的折射
+            if (!CausticaConfig.Rt.Visuals.GLASS_REFRACTION.value()) flags |= 1 << 27; // world.rgen: 关闭玻璃的折射
+            if (CausticaConfig.Rt.Visuals.HELD_SELF_SHADOW.value()) flags |= 1 << 29; // world.rgen: 手持光源自身阴影的光源端空隙
             if (CausticaConfig.Rt.Visuals.UNDERWATER_FOG.value() == 1) flags |= 1 << 22; // world.rgen: simple underwater fog
             // Block-breaking overlay: resolves each destroy-stage RenderType's texture into the
             // SAME bindless entity-texture array (destroy_stage_N.png is a standalone Sampler0 texture,

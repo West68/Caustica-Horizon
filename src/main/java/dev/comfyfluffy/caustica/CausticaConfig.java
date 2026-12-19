@@ -132,6 +132,7 @@ public final class CausticaConfig {
         }
         migrateLegacyFrameGenerationBackend(config);
         migrateItrpSelectHeldLight(config);
+        migrateSplitRefraction(config);
         return config;
     }
 
@@ -159,6 +160,24 @@ public final class CausticaConfig {
   config.save();
   } catch (Exception e) {
   LOGGER.warn("Could not migrate held-light brightness: {}",e.toString());
+  }
+  }
+
+  /** 旧版「玻璃与水折射」单开关拆成两个：旧值同时写给水和玻璃，然后删除旧键。 */
+  private static void migrateSplitRefraction(CommentedFileConfig config) {
+  final String old="visuals.refraction";
+  if (!config.contains(old)) return;
+  try {
+  Object v=config.get(old);
+  if (v instanceof Boolean b) {
+  if (!config.contains("visuals.water-refraction")) config.set("visuals.water-refraction",b);
+  if (!config.contains("visuals.glass-refraction")) config.set("visuals.glass-refraction",b);
+  }
+  config.remove(old);
+  config.save();
+  LOGGER.info("Caustica config: visuals.refraction={} split into water/glass refraction",v);
+  } catch (Exception e) {
+  LOGGER.warn("Could not migrate refraction setting: {}",e.toString());
   }
   }
 
@@ -658,6 +677,8 @@ public final class CausticaConfig {
         public static final class Visuals {
             public static final BooleanSetting VANILLA_ENTITY_EMISSION=bool("caustica.rt.entityEmission","visuals.entity-emission",true);
             public static final FloatSetting HELD_SOFTNESS=clampedFloat("caustica.rt.heldSoftness","visuals.held-softness",.12f,0f,.5f);
+            /** 手持光源让玩家本体投影（默认关，保持旧行为）。 */
+            public static final BooleanSetting HELD_SELF_SHADOW=bool("caustica.rt.heldSelfShadow","visuals.held-self-shadow",false);
             public static final FloatSetting HELD_SHADOW_FLOOR=clampedFloat("caustica.rt.heldShadowFloor","visuals.held-shadow-floor",.15f,0f,1f);
             public static final BooleanSetting ITRP_LIGHT_COLORS=bool("caustica.rt.itrpLightColors","visuals.itrp-light-colors",true);
             public static final FloatSetting HAND_DEPTH=clampedFloat("caustica.rt.handDepth","visuals.hand-depth",.5f,.2f,1f);
@@ -672,8 +693,10 @@ public final class CausticaConfig {
             public static final BooleanSetting COLORED_BLOCK_LIGHTS=bool("caustica.rt.coloredBlockLights","visuals.colored-block-lights",false);
             /** Glass reflections: 0 off (no reflection ray), 1 standard, 2 mirror (fully lit reflected scene). */
             public static final IntSetting GLASS_REFLECTION=clampedInt("caustica.rt.glassReflection","visuals.glass-reflection",1,0,2);
-            /** Physical IOR refraction for glass and water; off keeps Fresnel reflections and straight transmission (faster). */
-            public static final BooleanSetting REFRACTION=bool("caustica.rt.refraction","visuals.refraction",true);
+            /** 水的物理折射；关闭保留菲涅尔反射与直线透射（省帧）。旧键 visuals.refraction 会迁移过来。 */
+            public static final BooleanSetting WATER_REFRACTION=bool("caustica.rt.waterRefraction","visuals.water-refraction",true);
+            /** 玻璃的物理折射；关闭保留入射面菲涅尔反射与直线透射染色（省帧）。 */
+            public static final BooleanSetting GLASS_REFRACTION=bool("caustica.rt.glassRefraction","visuals.glass-refraction",true);
             public static final FloatSetting END_LIGHT=clampedFloat("caustica.rt.endLight","visuals.end-light",1.5f,0f,8f);
             public static final BooleanSetting END_NEBULA=bool("caustica.rt.endNebula","visuals.end-nebula",true);
             public static final FloatSetting END_STARS=clampedFloat("caustica.rt.endStars","visuals.end-stars",3f,0f,10f);

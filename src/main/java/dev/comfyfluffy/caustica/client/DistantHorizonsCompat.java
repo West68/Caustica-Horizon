@@ -13,7 +13,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import org.joml.*;
 
-/** Version-checked optional DH 3.3.3 Blaze bridge. Owns no LOD geometry, images or acceleration structures. */
+/** Optional DH Blaze bridge (3.2.0 / 3.3.3 / 3.4.x), gated by a reflective ABI probe instead of a version list.
+ *  Owns no LOD geometry, images or acceleration structures. */
 public final class DistantHorizonsCompat {
     private static final boolean INSTALLED=FabricLoader.getInstance().isModLoaded("distanthorizons");
     private static boolean capturing,cleared,failed,logged;
@@ -58,7 +59,7 @@ public final class DistantHorizonsCompat {
         if(!INSTALLED || failed || !CausticaConfig.Rt.Visuals.DH_LODS.value() || dev.comfyfluffy.caustica.rt.host.RtHosts.off("dh")
                 || !VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame())return;
         try {
-            if(api==null)api=new Api();
+            if(api==null)api=Api.probe();
             attempts++;
             Object proxy=api.renderProxy.get(null);
             // DH "native" means its legacy OpenGL renderer, NOT Minecraft's Blaze3D backend.
@@ -112,7 +113,7 @@ public final class DistantHorizonsCompat {
             if(!direction.equals("REVERSE_Z") && !direction.equals("FORWARD_Z"))throw new IllegalStateException("Unknown DH depth direction "+direction);
             textures=new Int4(cs,ds,range.equals("NEG_ONE_TO_POS_ONE")?1:0,direction.equals("REVERSE_Z")?1:0);
             lastColor=c;lastDepth=d;
-            if(!logged) {logged=true;CausticaMod.LOGGER.info("DH 3.3.3 Vulkan LOD inputs ready: {}x{}, raster-only; no far TLAS",color.getWidth(0),color.getHeight(0));}
+            if(!logged) {logged=true;CausticaMod.LOGGER.info("DH Vulkan LOD inputs ready: {}x{}, raster-only; no far TLAS",color.getWidth(0),color.getHeight(0));}
         } catch(Throwable t) {
             capturing=false;failed=true;textures=NONE;
             dev.comfyfluffy.caustica.rt.host.RtHosts.error(dev.comfyfluffy.caustica.extvk.ExtVkMonitor.Module.TERRAIN, "the Distant Horizons bridge failed and is off", t);
@@ -129,9 +130,24 @@ public final class DistantHorizonsCompat {
         final boolean hardwareOnly;
         final Field validation,state,params,renderProxy,stateProjection,stateView,stateLevel,stateFog,combined,success,payload;
         final Method render,renderDeferred,deferTransparent,convert,levelWrapper,nativeRenderer,color,depth,depthRange,depthDirection,putArray,textureView;
-        Api() throws ReflectiveOperationException {
-            String version=FabricLoader.getInstance().getModContainer("distanthorizons").orElseThrow().getMetadata().getVersion().getFriendlyString();
-            if(!version.startsWith("3.2.0") && !version.startsWith("3.3.3"))throw new IllegalStateException("Unsupported DH geometry ABI "+version);
+        /** 已实测/已用 javap 核对过 ABI 的版本前缀；其它版本照样尝试，只多打一条警告。 */
+        private static final String[] VERIFIED={"3.2.0","3.3.3","3.4."};
+        /** 以反射探测 ABI 代替版本白名单：缺哪个成员就在日志里写明版本号和成员名，不再静默废掉远景。 */
+        static Api probe() {
+            String version=FabricLoader.getInstance().getModContainer("distanthorizons")
+                    .map(c->c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
+            boolean verified=false;
+            for(String v:VERIFIED)verified|=version.startsWith(v);
+            if(!verified)CausticaMod.LOGGER.warn("[DH-RT] DH {} is not a verified version (3.2.0/3.3.3/3.4.x); probing its ABI anyway",version);
+            try {
+                Api a=new Api();
+                CausticaMod.LOGGER.info("[DH-RT] DH {} geometry bridge ABI ok (hardwareOnly={})",version,a.hardwareOnly);
+                return a;
+            } catch(ReflectiveOperationException|LinkageError e) {
+                throw new IllegalStateException("Unsupported DH geometry ABI "+version+": missing "+e,e);
+            }
+        }
+        private Api() throws ReflectiveOperationException {
             // Captured geometry is already present in the TLAS. A simultaneous prelit DH raster
             // candidate can win the depth comparison against that water surface, bypassing
             // Caustica Fresnel, refraction, waves and absorption at the near/far boundary.

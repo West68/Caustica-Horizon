@@ -1,7 +1,7 @@
 # Caustica Horizon
 
 An enhanced fork of [Caustica](https://github.com/ComfyFluffy/Caustica) by ComfyFluffy — a Vulkan hardware
-path-traced renderer for Minecraft **26.2 / 26.3 / 26.4** (plus an offline **Forge 1.20.1** port). Maintained by **Ruiwen68**.
+path-traced renderer for Minecraft **26.2 / 26.3 / 26.4 / 26.4.1** (plus an offline **Forge 1.20.1** port). Maintained by **Ruiwen68**.
 
 This fork is based on Caustica 0.1.1 and does not include upstream changes made after that release.
 
@@ -9,7 +9,7 @@ This fork is based on Caustica 0.1.1 and does not include upstream changes made 
 
 ## What this fork adds
 
-- **Multi-version support (3.2.0-alpha.9)**: Stonecutter build targeting **Minecraft 26.2, 26.3, and 26.4**
+- **Multi-version support (3.2.0-alpha.10)**: Stonecutter build targeting **Minecraft 26.2, 26.3, 26.4, and 26.4.1**
   (native Vulkan default release), alongside an offline **Forge 1.20.1** port (`ports/forge-1.20.1`).
 - **Distant Horizons 3.3 / 3.4 support**: far LODs are traced as hardware AABB geometry, with per-block PBR materials,
   block-light glow, metal/emissive classes, rain wetness, memory guards, and early path termination for distant hits.
@@ -25,7 +25,7 @@ This fork is based on Caustica 0.1.1 and does not include upstream changes made 
 
 ## Requirements
 
-- Minecraft 26.2 / 26.3 / 26.4 (Fabric Loader 0.20.1+, Fabric API, Vulkan graphics backend) or Forge 1.20.1
+- Minecraft 26.2 / 26.3 / 26.4 / 26.4.1 (Fabric Loader 0.20.1+, Fabric API, Vulkan graphics backend) or Forge 1.20.1
 - A GPU and driver with Vulkan ray tracing; NVIDIA RTX for DLSS features
 - Optional: Distant Horizons 3.3.x / 3.4.x, a LabPBR resource pack
 
@@ -36,7 +36,7 @@ Put the single release jar in your `mods` folder and launch with the Vulkan back
 ## Building
 
 ```
-./gradlew :26.4:build   # or :26.2:build / :26.3:build
+./gradlew :26.4.1:build   # or :26.2:build / :26.3:build / :26.4:build
 ```
 
 Requires JDK 25, Gradle 9.8.0 (via wrapper), and `slangc` / `spirv-val` from the Vulkan SDK. NVIDIA Streamline/DLSS runtime DLLs are not in this
@@ -59,11 +59,11 @@ NVIDIA SDK components are not covered by the LGPL.
 ## 中文说明
 
 Caustica Horizon（原名 Caustica Enhanced，因与他人项目重名而改名）是 ComfyFluffy 的 [Caustica](https://github.com/ComfyFluffy/Caustica) 的增强分支，作者 **Ruiwen68**。
-它基于 Caustica 0.1.1，为 Minecraft **26.2 / 26.3 / 26.4**（含默认 Vulkan 正式版，另提供 **Forge 1.20.1** 移植版）提供 Vulkan 硬件路径追踪。
+它基于 Caustica 0.1.1，为 Minecraft **26.2 / 26.3 / 26.4 / 26.4.1**（含默认 Vulkan 正式版，另提供 **Forge 1.20.1** 移植版）提供 Vulkan 硬件路径追踪。
 
-主要新增（截至 `3.2.0-alpha.9`）：
+主要新增（截至 `3.2.0-alpha.10`）：
 
-- Stonecutter 多版本支持：原生适配 Minecraft 26.2 / 26.3 / 26.4（Vulkan 默认正式版）及 Forge 1.20.1 分支
+- Stonecutter 多版本支持：原生适配 Minecraft 26.2 / 26.3 / 26.4 / 26.4.1（Vulkan 默认正式版）及 Forge 1.20.1 分支
 - 遥远地平线（Distant Horizons 3.3 / 3.4）LOD 光追，远景方块带 PBR 材质、自发光、雨天湿润与防泄漏保护
 - DLSS 光线重建 + 多帧生成（50 系最高 6×）
 - 接近 ITRP / SEUS 风格的天空、云、雾、视差与粒子光照（含烟雾/萤火虫修复及可选玻璃/水折射开关），可一键切回原版风格

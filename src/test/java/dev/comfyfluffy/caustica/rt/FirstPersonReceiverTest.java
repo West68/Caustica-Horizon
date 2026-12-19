@@ -17,6 +17,15 @@ class FirstPersonReceiverTest {
         assertNotEquals(0, handRay & LightOwnerMask.receiver(255, true)); // third-person body retained
     }
 
+    @Test void heldSelfShadowStillExcludesFirstPersonBodyFromHandRays() {
+        int handRay = 8;
+        int body = LightOwnerMask.receiver(1, true, true); // 第一人称身体 + 自身阴影开启
+        assertEquals(0, handRay & body);       // 手部射线仍不被身体挡
+        assertNotEquals(0, 4 & body);          // 手持光阴影射线可被身体挡
+        assertNotEquals(0, 1 & body);          // 世界阴影/GI 照旧
+        assertTrue(LightOwnerMask.owner(body));
+    }
+
     @Test void receiverTagPreservesEveryPositiveFiniteHalfIorAndTransmissionBits() {
         // IEEE half: bit 15 is unused by positive IOR; upper 16 bits carry transmission.
         for (int ior = 1; ior < 0x7c00; ior++) {

@@ -515,7 +515,8 @@ def entities(p):
                 continue;
             }
             boolean self = entity == cameraEntity && firstPerson;
-            int mask = LightOwnerMask.receiver(self ? MASK_SECONDARY | MASK_WATER_BODY : MASK_ALL, entity == mc.player);
+            int mask = LightOwnerMask.receiver(self ? MASK_SECONDARY | MASK_WATER_BODY : MASK_ALL, entity == mc.player,
+                    dev.comfyfluffy.caustica.CausticaConfig.Rt.Visuals.HELD_SELF_SHADOW.value());
             int id = entity.getId();
             EntityPrev prev = prevVerts.get(id);
             float time = mc.getTimer().getGameTimeDeltaPartialTick(!level.tickRateManager().isEntityFrozen(entity));

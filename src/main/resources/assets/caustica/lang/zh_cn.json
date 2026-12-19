@@ -215,7 +215,7 @@
   "caustica.enhanced.param.torchBrightness": "火把亮度倍率",
   "caustica.enhanced.param.torchBrightness.tooltip": "单独调整普通、灵魂和红石火把的实际发光与间接照明，不改变全局曝光。1 为上一版强度，默认 2。",
   "caustica.enhanced.dhLods": "Distant Horizons 远景",
-  "caustica.enhanced.dhLods.tooltip": "需要 DH 3.3.3。远景使用原生 LOD Raster，共用 Caustica 雾、曝光和重建；不会加入远景 TLAS。",
+  "caustica.enhanced.dhLods.tooltip": "支持 DH 3.2.0、3.3.3 和 3.4.x。远景 LOD 从 DH 捕获后由 Caustica 光追绘制，共用 Caustica 的雾、曝光和重建。",
   "caustica.enhanced.dhSecondary": "DH 远景反射与遮挡（深度近似）",
   "caustica.enhanced.dhSecondary.tooltip": "复用可见远景深度参与第一段反射/GI及遮挡；屏幕外和被遮住的远景不可见。无远景TLAS；额外GPU成本未实测，可单独关闭。",
   "caustica.options.rt.fg.restartMfg": "%s× MFG（重启游戏后生效）",
@@ -290,6 +290,8 @@
   "caustica.enhanced.heldRadius.tooltip": "手持物发出的光能照到多远（格）。",
   "caustica.enhanced.heldShadowFloor": "手持光暗部下限",
   "caustica.enhanced.heldShadowFloor.tooltip": "手持光在完全遮挡处的最小亮度。",
+  "caustica.enhanced.heldSelfShadow": "手持光源自身阴影",
+  "caustica.enhanced.heldSelfShadow.tooltip": "关闭（默认）：自己的身体不挡手里的光。\n开启：手里的火把等会照出自己身体的影子。光源周围留 0.5 格空隙，防止手和手中物品把光整个挡住（这个范围内的遮挡会被忽略）。第一人称下需要身体被捕获（如装了第一人称模型模组）才有影子。",
   "caustica.enhanced.heldSoftness": "手持光柔和度",
   "caustica.enhanced.heldSoftness.tooltip": "手持光边缘的柔和程度。",
   "caustica.enhanced.highlightSoftness": "高光柔和度",
@@ -535,6 +537,8 @@
   "caustica.enhanced.glassReflection.1": "标准",
   "caustica.enhanced.glassReflection.2": "镜面（高配）",
   "caustica.enhanced.glassReflection.tooltip": "关闭：玻璃不追踪反射，帧率更高。\n标准：反射天空；斜看时还能看到被阳光照到和自己发光的物体。\n镜面：完整反射周围场景，包括阴影中的物体和手持光源照亮的地方，正看也有淡淡的倒影。每个玻璃像素要多追踪几条光线，较耗帧率。\n冰、史莱姆块等透光方块同样生效。",
-  "caustica.enhanced.refraction": "玻璃与水折射",
-  "caustica.enhanced.refraction.tooltip": "开启：玻璃与水使用真实折射率（IOR）偏折光线，包含水下焦散与内部全反射。\n关闭（省帧，类 ITRP）：保留清晰表面菲涅尔镜面反射、干净直线透射与浅层吸光/染色，跳过折射偏折、内部全反射与额外折射引导射线，大幅提升大量玻璃与水面场景帧率。"
+  "caustica.enhanced.waterRefraction": "水的折射",
+  "caustica.enhanced.waterRefraction.tooltip": "开启：水按真实折射率偏折光线，含水下焦散与光柱。\n关闭（省帧）：保留清晰的菲涅尔反射、直线透射与水体吸光染色，水面 DLSS-RR 引导走稳定路径，不会拖影。",
+  "caustica.enhanced.glassRefraction": "玻璃的折射",
+  "caustica.enhanced.glassRefraction.tooltip": "开启：玻璃按真实折射率偏折光线，含内部全反射。\n关闭（省帧）：保留入射面清晰的菲涅尔反射，透射直线穿过并保留染色。"
 }

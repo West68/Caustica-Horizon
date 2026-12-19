@@ -862,6 +862,7 @@ bool reflectedDirect(float3 origin, float3 dir, inout uint seed, out float3 radi
     return miss;
 }
 
+static const float HELD_SELF_SHADOW_CLEARANCE = 0.5;
 float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,float rough,
         bool pbr,float2 localVisibility,bool inWater,float3 extinction,inout uint seed,bool isotropic=false) {
     // The hand/first-person item owns the held emitters, so shading it with them used to be skipped
@@ -890,7 +891,10 @@ float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,flo
     float3 ld=delta/distance;float cosine=isotropic?0.25:max(dot(n,ld),0.0);
     if(cosine<=0)return float3(0,0,0);
     float3 shadowOrigin=isotropic?hitPos:(hitPos+n*SURF_BIAS);
-    float3 vis=visibilityMasked(shadowOrigin,normalize(lp.xyz-shadowOrigin),max(length(lp.xyz-shadowOrigin)-.002,RAY_TMIN),4u);
+    // 玩家本体参与手持光阴影时，光源就在手里的物品模型内部：射线在光源端留 0.5 格空隙，
+    // 手和手中物品不会把整盏灯包住，躯干/腿/头仍能投影。只缩短射线，不增加射线数。
+    float heldClearance=(worldPush.flags&FRAME_FLAG_HELD_SELF_SHADOW)!=0u?HELD_SELF_SHADOW_CLEARANCE:.002;
+    float3 vis=visibilityMasked(shadowOrigin,normalize(lp.xyz-shadowOrigin),max(length(lp.xyz-shadowOrigin)-heldClearance,RAY_TMIN),4u);
     // ITRP HeldLight.glsl: shadow * 0.85 + 0.15. Zero restores full physical occlusion.
     vis=lerp(float3(worldPush.offLightColor.w),float3(1.0),vis*(main?localVisibility.x:localVisibility.y));
     if(inWater)vis*=exp(-extinction*min(distance,shadowVis.a>0?shadowVis.a:distance));
@@ -927,11 +931,13 @@ float3 volumeLighting(float3 position,float3 viewRay,float g,float3 extinction,b
         ld=delta/distance;intensity=main?worldPush.mainLightColor.xyz:worldPush.offLightColor.xyz;
         probability=(main?b:c)/total;
     }
-    float3 vis=visibilityMasked(position,ld,max(distance-.002,RAY_TMIN),choose>=a?4u:secondaryReceiverMask);
+    // 手持光：与 heldLighting 相同的光源端空隙（自身阴影开关关闭时仍为 0.002）。
+    float heldGap=choose>=a && (worldPush.flags&FRAME_FLAG_HELD_SELF_SHADOW)!=0u?HELD_SELF_SHADOW_CLEARANCE:.002;
+    float3 vis=visibilityMasked(position,ld,max(distance-heldGap,RAY_TMIN),choose>=a?4u:secondaryReceiverMask);
     if(choose<a && any(vis>0.0) && (lookSwitches(worldPush.torchControl.w)&LOOK_SWITCH_NO_CLOUD_SHADOW)==0u)vis*=itrpCloudShadow(worldPush,position,ld);
     // Underwater shafts: the sun reaching a point in the water was focused by the waves above it. Applying the
     // same refraction caustic the floor gets turns the in-scatter into light shafts along the sun direction.
-    if(water && choose<a && shadowVis.a>0.0 && (worldPush.flags & 16u)!=0u && (worldPush.flags & FRAME_FLAG_NO_REFRACTION)==0u && any(vis>0.0))
+    if(water && choose<a && shadowVis.a>0.0 && (worldPush.flags & 16u)!=0u && (worldPush.flags & FRAME_FLAG_NO_WATER_REFRACTION)==0u && any(vis>0.0))
         vis*=waterCaustic(position+ld*shadowVis.a,ld,shadowVis.a);
     float mediumDistance=water?min(distance,shadowVis.a>0?shadowVis.a:32.0):min(distance,128.0);
     return intensity*(attenuation*hgPhase(dot(viewRay,ld),g)/max(probability,1e-20))
@@ -1031,8 +1037,16 @@ void fogLayerTransport(float3 ro,float3 rd,float distance,inout float3 throughpu
     float cosT=dot(rd,worldPush.lightDir.xyz);
     float phase=hgPhase(cosT,.65)*.7+.035*0.0795775;
     float3 sun=activeLightRadiance*(1.2*max(worldPush.fogLayer1.z,0.0)*phase);
-    if((lookSwitches(worldPush.torchControl.w)&LOOK_SWITCH_NO_CLOUD_SHADOW)==0u)
-        sun*=itrpCloudShadow(worldPush,ro+rd*(.5*(t0+t1)),worldPush.lightDir.xyz);
+    if((lookSwitches(worldPush.torchControl.w)&LOOK_SWITCH_NO_CLOUD_SHADOW)==0u) {
+        float3 shadowPos=ro+rd*(.5*(t0+t1));
+        float shadow=itrpCloudShadow(worldPush,shadowPos,worldPush.lightDir.xyz);
+        if(((worldPush.flags>>7u)&3u)==3u) {
+            float cloudY=worldPush.cloudVolume0.x+worldPush.cloudVolume0.y*0.25;
+            float shadowDist=max(cloudY-(o.y+rd.y*(.5*(t0+t1))),0.0)/max(worldPush.lightDir.y,1e-4);
+            shadow=lerp(1.0,shadow,exp2(-shadowDist*8e-5));
+        }
+        sun*=shadow;
+    }
 
     // Steps grow with distance (near wisps resolved, far band averaged), jittered per pixel.
     const int STEPS=12;
@@ -1285,10 +1299,10 @@ void refractedGuideHit(float3 surfacePos, float3 incidentDir, float3 surfaceNorm
     guideNormal = surfaceNormal;
     guideRoughness = 0.12;
 
-    bool noRefraction = (worldPush.flags & FRAME_FLAG_NO_REFRACTION) != 0u;
+    bool noWaterRefraction = (worldPush.flags & FRAME_FLAG_NO_WATER_REFRACTION) != 0u;
     float etaI = inWaterAtSurface ? materialIor : 1.0;
     float etaT = inWaterAtSurface ? 1.0 : materialIor;
-    float3 refractedDir = noRefraction ? incidentDir : refract(incidentDir, surfaceNormal, etaI / etaT);
+    float3 refractedDir = noWaterRefraction ? incidentDir : refract(incidentDir, surfaceNormal, etaI / etaT);
     if (dot(refractedDir, refractedDir) <= 0.0) {
         return; // total internal reflection: no refracted guide hit exists
     }
@@ -1836,7 +1850,8 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
     // submerged, before any water surface is hit); refreshed to the hit water body's tint on each crossing.
     float3 waterExt = waterExtinction(worldPush.waterParams.xyz);
     bool waterWaves = (worldPush.flags & 16u) != 0u; // animated wave-normal perturbation
-    bool noRefraction = (worldPush.flags & FRAME_FLAG_NO_REFRACTION) != 0u;
+    bool noWaterRefraction = (worldPush.flags & FRAME_FLAG_NO_WATER_REFRACTION) != 0u; // 水的折射开关
+    bool noGlassRefraction = (worldPush.flags & FRAME_FLAG_NO_GLASS_REFRACTION) != 0u; // 玻璃的折射开关
     // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
     // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
     // diffuse-sampled continuation rays 鈥?those are already covered by the sun NEE, so the tiny disc
@@ -2066,7 +2081,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             float etaI=entering?1.0:materialIor,etaT=entering?materialIor:1.0;
             float eta=etaI/etaT;
             float cosI=clamp(dot(-rd,n),0.0,1.0);
-            float F=noRefraction ? ((!entering || (afterDiffuse && bounce > 0)) ? 0.0 : fresnelDielectric(cosI,1.0,materialIor)) : fresnelDielectric(cosI,etaI,etaT);
+            float F=noGlassRefraction ? ((!entering || (afterDiffuse && bounce > 0)) ? 0.0 : fresnelDielectric(cosI,1.0,materialIor)) : fresnelDielectric(cosI,etaI,etaT);
             // First-person held glass moves with the camera: bending the view through it changed what
             // its edges showed every frame, which RR could not track and flickered. Its surface keeps
             // the real Fresnel reflection; the view passes straight through (see unfold below).
@@ -2076,12 +2091,12 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // world behind stays sharp. Bending at the normal-mapped normal turned resource-pack glass bumps
             // into a smeared, blotchy view through every pane; the surface reflection keeps the normal map.
             float3 refractNormal=staticGlass && dot(payload.f0,payload.f0)>0.25?normalize(payload.f0):n;
-            float3 transmitted=(heldGlass || noRefraction)?rd:refract(rd,refractNormal,eta);
+            float3 transmitted=(heldGlass || noGlassRefraction)?rd:refract(rd,refractNormal,eta);
             // Leaving a glass block through a face adjacent to the entry face is always total internal
             // reflection (critical angle ~42 degrees at IOR 1.5): the path bounced inside until its budget ran
             // out and the block edge seen at a grazing angle went pure black. Block glass is treated as a thin
             // slab (see refractNormal), so such an exit passes straight out instead.
-            bool slabEscape=!noRefraction && staticGlass && !entering && !heldGlass && dot(transmitted,transmitted)<1.0e-12;
+            bool slabEscape=!noGlassRefraction && staticGlass && !entering && !heldGlass && dot(transmitted,transmitted)<1.0e-12;
             if(slabEscape) { transmitted=rd; F=0.0; eta=1.0; }
             bool totalInternal=dot(transmitted,transmitted)<1.0e-12;
             bool reflected=totalInternal;
@@ -2179,12 +2194,12 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // The RR guide must follow the ray actually traced: block glass bends at its flat face, so the
                 // virtual image is built from that same normal. Building it from the bumped normal made the
                 // guide disagree with the image, and RR smeared history into noise crawling across the pane.
-                if(unfold && !noRefraction)unfold=mirrorGuideAppendTransmission(psrTransform,hitPos-worldPush.camOffset,
+                if(unfold && !noGlassRefraction)unfold=mirrorGuideAppendTransmission(psrTransform,hitPos-worldPush.camOffset,
                         refractNormal,heldGlass?1.0:eta,abs(dot(-rd,refractNormal)),abs(dot(nextDir,refractNormal)));
                 if(deterministic && !glassHitSurface) { L+=throughput*F*glassSky;throughput*=1.0-F; }
                 // Paired boundaries reproduce one slab tint instead of squaring it. Radiance eta^2
                 // factors cancel across a parallel entry/exit pair.
-                throughput*=tint*((heldGlass || noRefraction)?1.0:eta*eta);
+                throughput*=tint*((heldGlass || noGlassRefraction)?1.0:eta*eta);
                 throughTransmission=true;
                 fogLine=fogSegment && !heldGlass && !reflected;
                 // Straight through clear glass from the camera: the overlay depth moves on to what lies behind.
@@ -2364,13 +2379,13 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // the floor's virtual image supplies the guides. Decided on the flat plane so ripples cannot make it flicker.
             float etaI = inWater ? materialIor : 1.0;
             float etaT = inWater ? 1.0 : materialIor;
-            float waterEtaRatio = noRefraction ? 1.0 : etaI / etaT;
+            float waterEtaRatio = noWaterRefraction ? 1.0 : etaI / etaT;
             float waterPlaneCos = abs(dot(-rd, waterPlaneNormal));
-            float waterPlaneSin2 = noRefraction ? 0.0 : waterEtaRatio * waterEtaRatio * (1.0 - waterPlaneCos * waterPlaneCos);
+            float waterPlaneSin2 = noWaterRefraction ? 0.0 : waterEtaRatio * waterEtaRatio * (1.0 - waterPlaneCos * waterPlaneCos);
             bool waterGuidePrefix = bounce == gvBounce && !rc_update && !firstPersonReceiver
                     && (worldPush.flags & FRAME_FLAG_MIRROR_PSR) != 0u && waterPlaneSin2 < 1.0;
-            float fresnelEtaI = (noRefraction && inWater) ? 1.0 : etaI;
-            float fresnelEtaT = (noRefraction && inWater) ? materialIor : etaT;
+            float fresnelEtaI = (noWaterRefraction && inWater) ? 1.0 : etaI;
+            float fresnelEtaT = (noWaterRefraction && inWater) ? materialIor : etaT;
             float waterPlaneF = waterGuidePrefix ? fresnelDielectric(waterPlaneCos, fresnelEtaI, fresnelEtaT) : 1.0;
             bool extendWaterTransport = bounce < maxBounces && waterPlaneF < 0.08;
             float F = fresnelDielectric(cosI, fresnelEtaI, fresnelEtaT);
@@ -2425,7 +2440,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // field already tilts the normal per pixel, so the lobe itself is the 0.12 floor.
                 gv_rough = clamp(payloadRoughness(), 0.12, 1.0);
                 gv_hitCamRel = hitPos - worldPush.camOffset; // depth + reflection start at the water surface
-                if (noRefraction) {
+                if (noWaterRefraction) {
                     gv_motionHitCamRel = gv_hitCamRel;
                     gv_motionUseRefracted = false;
                     gv_motionObjDisp = float3(0.0, 0.0, 0.0);
@@ -2515,7 +2530,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 rd = reflect(rd, n);
                 ro = hitPos + waterPlaneNormal * WATER_BOUNDARY_BIAS;
             } else {
-                rd = noRefraction ? rd : refract(rd, n, etaI / etaT); // F < 1 here, so this is never total internal reflection
+                rd = noWaterRefraction ? rd : refract(rd, n, etaI / etaT); // F < 1 here, so this is never total internal reflection
                 if (extendWaterTransport && clearInterfaces < 4) {
                     clearInterfaces++;
                     maxBounces++;
@@ -2721,7 +2736,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
             // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
             // so it applies to the whole NEE term (diffuse + specular).
-            if (inWater && waterWaves && !noRefraction && shadowVis.a > 0.0) {
+            if (inWater && waterWaves && !noWaterRefraction && shadowVis.a > 0.0) {
                 vis *= waterCaustic(p + lightDir * shadowVis.a, lightDir, shadowVis.a);
             }
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
@@ -2903,7 +2918,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 gv_dbgLight.y = 0.25 + 0.75 * max(visB.r, max(visB.g, visB.b)); // 0.25 = ray fired but blocked
                 // Same caustic as the front-face NEE 鈥?underwater kelp/seagrass transmission should
                 // flicker with the same light bands as the floor around it.
-                if (inWater && waterWaves && !noRefraction && shadowVis.a > 0.0) {
+                if (inWater && waterWaves && !noWaterRefraction && shadowVis.a > 0.0) {
                     visB *= waterCaustic(hitPos + lightDir * shadowVis.a, lightDir, shadowVis.a);
                 }
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {

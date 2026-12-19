@@ -36,9 +36,10 @@ for film in [i/1000 for i in range(1001)]:
 for density in [i/1000 for i in range(1001)]:
  transmission=.08+.92*math.exp(-45*density*density);assert .08<=transmission<=1
 owner=(ROOT/'src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntities.java').read_text(encoding='utf8')
-assert 'entity == mc.player' in owner and 'entry + 56, (mask & LightOwnerMask.HELD_SHADOW)' in owner
+assert 'entity == mc.player' in owner and 'entry + 56, LightOwnerMask.owner(mask)' in owner
+assert 'Visuals.HELD_SELF_SHADOW.value()' in owner
 shader=(ROOT/'shaders/world/world.rgen.slang').read_text(encoding='utf8')
-assert 'PAYLOAD_HELD_OWNER' in shader and 'choose>=a?4u:CULL_SECONDARY' in shader
+assert 'PAYLOAD_HELD_OWNER' in shader and 'choose>=a?4u:secondaryReceiverMask' in shader
 result=dict(minecraftStarted=False,gpuExecuted=False,cpuSamples=10000,planetFrameNormMaxError=norm_error,
     angularPlanetRadiusDegrees=math.degrees(math.asin(1/1.75)),planetAtmosphereRadius=1.005,
     fogColumnFinite=True,cloudPlaneRebaseInvariant=True,labPbrNativeAlphaSquaredOnce=True,

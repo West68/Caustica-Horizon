@@ -1053,6 +1053,10 @@ public final class RtAccel {
      * opaque or any-hit; the remaining two records in each four-record entity SBT block stay unused.
      */
     public record Instance(float[] transform3x4, long blasDeviceAddress, int customIndex, int mask, int sbtRecordOffset) {
+        public Instance {
+            mask &= 0xFF; // TLAS 掩码只有 8 位；高位是 Java 侧标记（如 LightOwnerMask.OWNER）
+        }
+
         public Instance(float[] transform3x4, long blasDeviceAddress, int customIndex) {
             this(transform3x4, blasDeviceAddress, customIndex, 0xFF, 0);
         }
