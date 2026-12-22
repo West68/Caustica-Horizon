@@ -66,6 +66,7 @@ final class RtTerrainOmm {
 
     /** Drop all cached triangle classifications; call on resource reload when sprite pixels may change. */
     static void clearCache() {
+        SpriteAlpha.clearCache();
         CACHE.clear();
     }
 
