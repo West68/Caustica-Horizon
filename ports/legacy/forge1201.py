@@ -124,8 +124,7 @@ def method(owner, name, desc):
 
 def present_window(p, names):
     w = "com.mojang.blaze3d.platform.Window"
-    p.sub('@Inject(method = "<init>", at', '@Inject(method = "<init>", remap = false, at')
-    p.sub('@Redirect(method = "<init>", at', '@Redirect(method = "<init>", remap = false, at')
+    p.sub('@Redirect(method = "<init>", at', '@Redirect(method = "<init>", remap = false, at', count=2)
     p.sub('method = "updateVsync(Z)V",', f'method = "{names.srg(w, "updateVsync", "(Z)V")}(Z)V", remap = false,')
 
 

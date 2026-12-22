@@ -53,6 +53,8 @@ public final class DhLodCapture {
     private static final AtomicLong EMPTY_CAPTURES = new AtomicLong();
     private static final AtomicLong REFLECTION_FAILURES = new AtomicLong();
     private static final AtomicLong UNLOADS = new AtomicLong();
+    /** Captures whose geometry equals the stored one: they keep its version, so nothing is rebuilt. */
+    private static final AtomicLong UNCHANGED = new AtomicLong();
     private static final AtomicLong CAPTURED_MODEL_QUADS = new AtomicLong();
 
     private static volatile Refs refs;
@@ -96,7 +98,7 @@ public final class DhLodCapture {
             Object namespace=namespace(level);
             if(generation!=GENERATION.get() || namespace==null)return;
             SectionSnapshot previous=STORE.get(namespace,pos);
-            if(sameGeometry(previous,snapshot))snapshot=previous;
+            if(sameGeometry(previous,snapshot)){snapshot=previous;UNCHANGED.incrementAndGet();}
             STORE.put(namespace,pos,owner,snapshot);
             if (CAPTURED_SECTIONS.incrementAndGet() == 1) CausticaMod.LOGGER.info("DH first LOD snapshot: section={} detail={} quads={} water={}",pos,snapshot.detailLevel(),quads.size(),water);
             CAPTURED_QUADS.addAndGet(quads.size());
@@ -307,10 +309,10 @@ public final class DhLodCapture {
                 + " models=" + (refs != null && refs.modelLists != null)
                 + " abiUnavailable=" + abiUnavailable
                 + " reflectionFailures=" + REFLECTION_FAILURES.get()
-                + " unloads=" + UNLOADS.get();
+                + " unloads=" + UNLOADS.get() + " unchanged=" + UNCHANGED.get();
     }
 
-    static boolean sameGeometry(SectionSnapshot a,SectionSnapshot b) {
+    public static boolean sameGeometry(SectionSnapshot a,SectionSnapshot b) {
         return a!=null && a.pos()==b.pos() && a.detailLevel()==b.detailLevel()
             && a.minBlockX()==b.minBlockX() && a.minBlockZ()==b.minBlockZ() && a.minY()==b.minY()
             && a.waterQuads()==b.waterQuads() && sameRtQuads(a.quads(),b.quads());

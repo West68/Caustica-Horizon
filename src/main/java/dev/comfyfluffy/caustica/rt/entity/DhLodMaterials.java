@@ -76,8 +76,6 @@ public final class DhLodMaterials {
             f.setAccessible(true);
             registry = c.getField("INSTANCE").get(null);
             setIds = (Map<?, ?>) f.get(registry);
-            wrappedState = Class.forName("com.seibel.distanthorizons.common.wrappers.block.BlockStateWrapper")
-                    .getMethod("getWrappedMcObject");
         }
         var materials = RtMaterialRegistry.INSTANCE;
         if (!materials.isReady()) return;
@@ -105,7 +103,12 @@ public final class DhLodMaterials {
             if (mapped++ == STATES_PER_FRAME) { complete = false; break; }
             mappedSets.set(setId);
             try {
-                if (!(wrappedState.invoke(entry.getKey()) instanceof BlockState state)) continue;
+                // Ask the key's own class. DH's merged jar ships one wrapper class per loader; naming one loaded the
+                // Fabric variant on Forge, whose missing net.minecraft.class_* references disabled the whole table.
+                Object wrapper = entry.getKey();
+                if (wrappedState == null || !wrappedState.getDeclaringClass().isInstance(wrapper))
+                    wrappedState = wrapper.getClass().getMethod("getWrappedMcObject");
+                if (!(wrappedState.invoke(wrapper) instanceof BlockState state)) continue;
                 var sprite = models.get(state).particleMaterial().sprite();
                 var desc = snapshot.material(snapshot.resolve(sprite, state, false));
                 int packed = 0x80000000

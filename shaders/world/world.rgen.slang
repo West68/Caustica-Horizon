@@ -100,6 +100,7 @@ static float4 shadowVis; // rgb = transmittance; a = nearest water-crossing t (-
 // First-hit (primary-visibility) guide attributes, captured at bounce 0 of tracePath. The primary ray
 // is deterministic (no AA jitter yet), so every SPP sample's bounce 0 yields identical values.
 static float3 gv_normal;
+static float3 gv_geoNormal; // flat normal of the gv_normal surface (0 = use gv_normal); reflection-guide ray origin
 static float3 gv_albedo;
 static float3 gv_specAlb; // specular albedo fed to DLSS-RR for specular demodulation (0 = pure diffuse).
 static float gv_rough;
@@ -127,6 +128,13 @@ float payloadEmission() { return unpackHalf2(payload.emissionSss).x; }
 float payloadSss() { return unpackHalf2(payload.emissionSss).y; }
 float payloadIor() { return unpackHalf2(payload.iorTransmission & ~FIRST_PERSON_RECEIVER).x; }
 float payloadTransmission() { return unpackHalf2(payload.iorTransmission).y; }
+// Viewer-oriented flat normal of the hit in the global payload: the only direction ray origins may be offset along.
+float3 payloadGeometricNormal() {
+    uint material = payloadMaterial();
+    if (material == MATERIAL_OPAQUE && (payload.iorTransmission & 0x7fffu) != 0u) return unpackGeometricNormal(payload.iorTransmission);
+    if (material == MATERIAL_GLASS && dot(payload.f0, payload.f0) > 0.25) return normalize(payload.f0);
+    return payload.normal;
+}
 void payloadSetTraceState(bool showCelestial, float rayConeWidth, float rayConeSpread) {
     payload.flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
     payload.rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
@@ -841,7 +849,7 @@ bool reflectedDirect(float3 origin, float3 dir, inout uint seed, out float3 radi
         shaded = true;
         float3 albedo = max(payload.albedo, float3(0.0, 0.0, 0.0)) * (1.0 - payloadMetalness());
         float3 hitNormal = payload.normal;
-        float3 hitPos = origin + dir * payload.hitT + hitNormal * SURF_BIAS;
+        float3 hitPos = origin + dir * payload.hitT + payloadGeometricNormal() * SURF_BIAS;
         float3 lightDir = worldPush.lightDir.xyz;
         if (worldPush.lightDir.w > 0.0) lightDir = sampleSquare(lightDir, worldPush.lightDir.w, seed);
         float ndl = dot(hitNormal, lightDir);
@@ -863,7 +871,8 @@ bool reflectedDirect(float3 origin, float3 dir, inout uint seed, out float3 radi
 }
 
 static const float HELD_SELF_SHADOW_CLEARANCE = 0.5;
-float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,float rough,
+// ng: flat face normal, only for the ray origin (see payloadGeometricNormal).
+float3 heldLighting(float3 hitPos,float3 n,float3 ng,float3 v,float3 diffAlb,float3 F0,float rough,
         bool pbr,float2 localVisibility,bool inWater,float3 extinction,inout uint seed,bool isotropic=false) {
     // The hand/first-person item owns the held emitters, so shading it with them used to be skipped
     // outright to avoid the torch blowing out the pixels two centimetres from it. That also left the hand
@@ -890,7 +899,7 @@ float3 heldLighting(float3 hitPos,float3 n,float3 v,float3 diffAlb,float3 F0,flo
     if(attenuation<=0 || distance<=0.01)return float3(0,0,0);
     float3 ld=delta/distance;float cosine=isotropic?0.25:max(dot(n,ld),0.0);
     if(cosine<=0)return float3(0,0,0);
-    float3 shadowOrigin=isotropic?hitPos:(hitPos+n*SURF_BIAS);
+    float3 shadowOrigin=isotropic?hitPos:(hitPos+ng*SURF_BIAS);
     // 玩家本体参与手持光阴影时，光源就在手里的物品模型内部：射线在光源端留 0.5 格空隙，
     // 手和手中物品不会把整盏灯包住，躯干/腿/头仍能投影。只缩短射线，不增加射线数。
     float heldClearance=(worldPush.flags&FRAME_FLAG_HELD_SELF_SHADOW)!=0u?HELD_SELF_SHADOW_CLEARANCE:.002;
@@ -1229,6 +1238,7 @@ float2 specularReflectionMotion(float3 surfacePos, float3 primaryDir, float2 cur
     }
 
     float3 n = normalize(gv_normal);
+    float3 ng = dot(gv_geoNormal, gv_geoNormal) > 0.25 ? normalize(gv_geoNormal) : n;
     float3 specDir = reflect(primaryDir, n);
     // The bias is ONLY for the trace origin (so the reflection ray doesn't self-intersect the surface it
     // leaves). The hit is then reconstructed from the TRUE surface point `surfacePos`, NOT the biased
@@ -1250,7 +1260,7 @@ float2 specularReflectionMotion(float3 surfacePos, float3 primaryDir, float2 cur
     HitObject reflHit = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE,
             firstPersonReceiver ? CULL_HAND_WORLD : CULL_SECONDARY,
             SBT_RADIANCE, SBT_STRIDE_BUCKET, 0u,
-            makeRay(surfacePos + n * SURF_BIAS, RAY_TMIN, specDir, 10000.0), reflPayload);
+            makeRay(surfacePos + ng * SURF_BIAS, RAY_TMIN, specDir, 10000.0), reflPayload);
     if (reflHit.IsMiss()) {
         payload.hitT = -1.0;
     } else {
@@ -1261,7 +1271,7 @@ float2 specularReflectionMotion(float3 surfacePos, float3 primaryDir, float2 cur
 #ifdef CAUSTICA_DH
     if(payload.hitT<0.0) {
         float distance,alpha;float3 color;
-        if(dhSecondarySurface(surfacePos+n*SURF_BIAS,specDir,10000.0,distance,color,alpha) && alpha>=.5) {
+        if(dhSecondarySurface(surfacePos+ng*SURF_BIAS,specDir,10000.0,distance,color,alpha) && alpha>=.5) {
             payload.hitT=distance;payload.motionPrev=float3(0);
         }
     }
@@ -1491,15 +1501,17 @@ bool mirrorTrace(inout float3 ro, float3 rd, bool celestial, inout float cone, f
             tmin = 0.0;
         } else if (material == MATERIAL_WATER) {
             weight *= 0.95;
-            ro += rd * SURF_BIAS;
-            tmin = RAY_TMIN;
+            // Cross the interface along its own normal, as the main path does: a long step along rd (or a large
+            // tmin) could jump over a floor or wall right behind the water surface.
+            ro -= payload.normal * WATER_BOUNDARY_BIAS;
+            tmin = WATER_BOUNDARY_TMIN;
         } else return false;
     }
     return false;
 }
 
 // Glow and sunlight of the opaque surface held in the global payload.
-float3 mirrorDirect(float3 pos, float3 n, float3 albedo, float3 diffAlb, inout uint seed) {
+float3 mirrorDirect(float3 pos, float3 n, float3 ng, float3 albedo, float3 diffAlb, inout uint seed) {
     float3 radiance = float3(0.0, 0.0, 0.0);
     float emission = payloadEmission();
     if (emission > 0.0) {
@@ -1516,7 +1528,7 @@ float3 mirrorDirect(float3 pos, float3 n, float3 albedo, float3 diffAlb, inout u
     if (worldPush.lightDir.w > 0.0) lightDir = sampleSquare(lightDir, worldPush.lightDir.w, seed);
     float ndl = dot(n, lightDir);
     if (ndl > 0.0 && any(diffAlb > 0.0))
-        radiance += diffAlb * INV_PI * activeLightRadiance * ndl * visibility(pos + n * SURF_BIAS, lightDir, 10000.0);
+        radiance += diffAlb * INV_PI * activeLightRadiance * ndl * visibility(pos + ng * SURF_BIAS, lightDir, 10000.0);
     return radiance;
 }
 
@@ -1529,18 +1541,19 @@ float3 glassMirrorRadiance(float3 ro, float3 rd, float cone, float spread, inout
     float3 weight = float3(1.0, 1.0, 1.0);
     if (mirrorTrace(ro, rd, true, cone, spread, weight, radiance)) {
         float3 n = payload.normal;
+        float3 ng = payloadGeometricNormal();
         float3 albedo = max(payload.albedo, float3(0.0, 0.0, 0.0));
         bool metal = payloadMetalness() >= 0.5;
         float3 diffAlb = albedo * (1.0 - payloadMetalness());
         bool portal = payloadEmission() > 0.0 && payloadEmissionSource() == EMISSION_SOURCE_PORTAL;
         float3 f0 = clamp(payload.f0, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0));
-        radiance += weight * mirrorDirect(ro, n, albedo, diffAlb, seed);
+        radiance += weight * mirrorDirect(ro, n, ng, albedo, diffAlb, seed);
         if (!portal) {
-            radiance += weight * heldLighting(ro, n, -rd, diffAlb, float3(0.0, 0.0, 0.0), 1.0, false,
+            radiance += weight * heldLighting(ro, n, ng, -rd, diffAlb, float3(0.0, 0.0, 0.0), 1.0, false,
                     float2(1.0, 1.0), false, float3(0.0, 0.0, 0.0), seed);
             float3 next = metal ? reflect(rd, n) : cosineDir(n, seed);
             weight *= metal ? f0 : diffAlb;
-            float3 bounceRo = ro + n * SURF_BIAS;
+            float3 bounceRo = ro + ng * SURF_BIAS;
             if (any(weight > 0.0) && mirrorTrace(bounceRo, next, metal, cone, spread, weight, radiance)) {
                 float3 hitN = payload.normal;
                 float3 cached = float3(0.0, 0.0, 0.0);
@@ -1551,7 +1564,7 @@ float3 glassMirrorRadiance(float3 ro, float3 rd, float cone, float spread, inout
                             worldPush.cacheParams.y, cached);
                 if (!hit) {
                     float3 hitAlbedo = max(payload.albedo, float3(0.0, 0.0, 0.0));
-                    cached = mirrorDirect(bounceRo, hitN, hitAlbedo, hitAlbedo * (1.0 - payloadMetalness()), seed);
+                    cached = mirrorDirect(bounceRo, hitN, payloadGeometricNormal(), hitAlbedo, hitAlbedo * (1.0 - payloadMetalness()), seed);
                 }
                 radiance += weight * cached;
             }
@@ -1791,7 +1804,7 @@ Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAl
 
 // Recompute the survivor's contribution, cast ONE shadow ray from the sample's side of the surface, and
 // return throughput-free radiance contrib*vis*W. No cloud shadow: block lights sit under the deck.
-float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
+float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 ng, float3 v, float3 rd, float3 diffAlb,
                       float3 F0, float rough, bool pbr, float sss, bool isotropic = false) {
     gv_risStage = 1u;
     if (s.W <= 0.0 || s.phat <= 0.0) return float3(0.0, 0.0, 0.0);
@@ -1800,11 +1813,12 @@ float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd,
     float3 contrib = evalSampleContrib(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
             diffAlb, F0, rough, pbr, sss, phat, isotropic);
     if (phat <= 0.0) return float3(0.0, 0.0, 0.0);
+    // The side follows the shading normal (same lobe as evalSampleContrib); the step itself is along the flat face.
     // Bias the origin to the sample's side first, then measure the ray from it, so the stop-short margin
     // can never let the ray reach the emitter's own face. Volumetric particles are excluded from
     // secondaryReceiverMask, so start directly at hitPos to avoid pushing into an adjacent ceiling/wall.
     float side = dot(n, s.pos - hitPos) >= 0.0 ? 1.0 : -1.0;
-    float3 origin = isotropic ? hitPos : (hitPos + side * n * SURF_BIAS);
+    float3 origin = isotropic ? hitPos : (hitPos + side * ng * SURF_BIAS);
     float3 toL = s.pos - origin;
     float dist = length(toL);
     if (dist <= RAY_TMIN) return float3(0.0, 0.0, 0.0);
@@ -2010,13 +2024,13 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
         if(dhHit) {
             if(bounce>0 && bounce==gvBounce) {
                 // Far LOD seen in a PSR mirror: smooth unlit guide at the reflected point.
-                gv_normal=-rd;gv_rough=1.0;gv_albedo=float3(.5);gv_specAlb=float3(0);
+                gv_normal=-rd;gv_geoNormal=float3(0);gv_rough=1.0;gv_albedo=float3(.5);gv_specAlb=float3(0);
                 gv_hitCamRel=ro+rd*payload.hitT-worldPush.camOffset;gv_motionHitCamRel=gv_hitCamRel;
                 gv_motionUseRefracted=false;gv_motionObjDisp=float3(0);
             }
             if(bounce==0) {
                 gv_farLod=true;
-                gv_normal=dhCandidateNormal;gv_rough=1.0;
+                gv_normal=dhCandidateNormal;gv_geoNormal=float3(0);gv_rough=1.0;
                 gv_albedo=float3(.5);gv_specAlb=float3(0);
                 gv_emission=0.0;gv_emissionSource=EMISSION_SOURCE_NONE;
                 gv_hitCamRel=dhCandidatePosition;gv_motionHitCamRel=dhCandidatePosition;
@@ -2044,6 +2058,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             }
             if (bounce == gvBounce) { // primary ray hit sky: guides describe "no surface"
                 gv_normal = float3(0.0, 0.0, 0.0);
+                gv_geoNormal = float3(0.0, 0.0, 0.0);
                 // Flat mid-grey albedo guide for sky (NOT the bright sky radiance): demodulating DLSS-RR
                 // by the huge sun-disc radiance rings/artifacts around the sun. A constant albedo keeps
                 // the brightness in the lighting channel where RR resolves it cleanly.
@@ -2064,6 +2079,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
         float launchRough = rc_launchRough; // set by the GGX lobe below; every other continuation is mirror-like
         rc_launchRough = 0.0;
         float3 n = payload.normal; // oriented toward the incoming ray by the closest-hit
+        float3 ng = payloadGeometricNormal(); // same side, without normal map / parallax
         float3 hitPos = ro + rd * payload.hitT;
         float segT = payload.hitT; // view 32: length of the segment that reached this vertex
         rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
@@ -2117,15 +2133,15 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 float3 glassDirect=float3(0.0);
                 bool glassShaded=false;
                 if(glassReflection==2u && staticGlass && !afterDiffuse && !heldGlass) {
-                    glassSky=glassMirrorRadiance(hitPos+n*SURF_BIAS,glassMirror,rayConeWidth,rayConeSpread,seed);
+                    glassSky=glassMirrorRadiance(hitPos+ng*SURF_BIAS,glassMirror,rayConeWidth,rayConeSpread,seed);
                     // Both faces of the slab reflect: 2F/(1+F). Only the entry face traces, so it carries the second
                     // one; the exit face already loses its own F from the view through.
                     if(entering)glassSky*=2.0/(1.0+F);
                 } else if(F>=0.06 && !afterDiffuse && !heldGlass) {
-                    glassHitSurface=!reflectedDirect(hitPos+n*SURF_BIAS,glassMirror,seed,glassDirect,glassShaded);
+                    glassHitSurface=!reflectedDirect(hitPos+ng*SURF_BIAS,glassMirror,seed,glassDirect,glassShaded);
                     if(!glassHitSurface)glassSky=glassDirect;
                     else if(glassShaded)L+=throughput*F*glassDirect;
-                } else glassHitSurface=!reflectedSky(hitPos+n*SURF_BIAS,glassMirror,secondaryReceiverMask,RAY_TMIN,glassSky);
+                } else glassHitSurface=!reflectedSky(hitPos+ng*SURF_BIAS,glassMirror,secondaryReceiverMask,RAY_TMIN,glassSky);
                 if(glassHitSurface) {
                     // Reflected geometry at a steep view is too faint to see but its samples read as grain, so it fades
                     // out. Above that a low floor on the chance: each reflected pixel loses the view through the pane.
@@ -2180,7 +2196,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                     && (heldGlass || (!firstPersonReceiver && (mobVeil || (clearGlass && staticGlass))));
             if(guidePrefix) {
                 // RR guide only: a perfect mirror tells RR to keep every high-frequency sample, grain included.
-                gv_normal=n;gv_rough=clamp(payloadRoughness(),0.12,1.0);
+                gv_normal=n;gv_geoNormal=boundaryNormal;gv_rough=clamp(payloadRoughness(),0.12,1.0);
                 gv_specAlb=float3(F);gv_albedo=tint;
                 gv_hitCamRel=hitPos-worldPush.camOffset;gv_motionHitCamRel=gv_hitCamRel;
                 gv_motionUseRefracted=false;gv_motionObjDisp=payload.motionPrev;
@@ -2238,14 +2254,14 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // Reflections, glass and water paths see straight through rain. Shading the veil there put
                 // bright rain streaks onto every smooth surface it was reflected in, and each one also
                 // spent a path vertex. Skip it: no light, no bounce, no guide, no depth.
-                ro = hitPos + rd * SURF_BIAS;
+                ro = hitPos - n * GLASS_TRANSMIT_BIAS; // just past the sheet: a long step along rd could cross a wall behind it
                 if (++veilCrossings > MAX_RAIN_VEIL_CROSSINGS) break;
                 continue;
             }
             float a = saturate(payload.f0.y * 0.15 * saturate(worldPush.mediumParams.y));
             L += throughput * a * (activeLightRadiance * 0.001 + 0.002);
             throughput *= 1.0 - a;
-            ro = hitPos + rd * SURF_BIAS;
+            ro = hitPos - n * GLASS_TRANSMIT_BIAS;
             cameraThroughRain = bounce == 0;
             // The veil is NOT a path vertex: step over it without advancing the bounce index, so the surface
             // behind is shaded at exactly the depth it would have with no rain. Advancing (the old
@@ -2270,6 +2286,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             if(particleEmission>0.0)L+=throughput*albedo*particleEmission*EMISSIVE_STRENGTH*worldPush.visualLight.x;
             if (bounce == gvBounce) { // a particle seen in a mirror must not replace the mirror's guides
             gv_normal = n;
+            gv_geoNormal = float3(0.0, 0.0, 0.0);
             gv_albedo = albedo; // RR demodulation target = the particle texel (keeps it sharp)
             gv_specAlb = float3(0.0, 0.0, 0.0);
             gv_rough = 1.0;
@@ -2317,7 +2334,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 Reservoir pr = risInitial(hitPos, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0,
                         uint(diffuseDepth), seed, proposalSeed, volumetricParticle);
                 if (pr.M > 0.0) {
-                    float3 pc0 = throughput * shadeReservoir(pr, hitPos, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0, volumetricParticle);
+                    float3 pc0 = throughput * shadeReservoir(pr, hitPos, pn, pn, -rd, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, false, 0.0, volumetricParticle);
                     if (!any(isnan(pc0)) && !any(isinf(pc0))) L += pc0;
                     particleRis = true;
                 }
@@ -2327,7 +2344,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             if (bounce >= maxBounces) {
                 break;
             }
-            L+=throughput*heldLighting(hitPos,n,-rd,albedo,float3(0,0,0),1.0,false,float2(1,1),inWater,waterExt,seed,volumetricParticle);
+            L+=throughput*heldLighting(hitPos,n,ng,-rd,albedo,float3(0,0,0),1.0,false,float2(1,1),inWater,waterExt,seed,volumetricParticle);
             throughput *= albedo;
             // Volumetric smoke/cloud particles scatter isotropically over the full sphere and start from hitPos
             // (particles are excluded from secondaryReceiverMask), avoiding ceiling/wall self-occlusion.
@@ -2371,7 +2388,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 n=normalize(lerp(waterPlaneNormal,n,1.0/(1.0+footprint/1.5)));
             }
             waterExt = waterExtinction(payload.albedo);
-            L+=throughput*heldLighting(hitPos,n,-rd,float3(0,0,0),float3(.02,.02,.02),
+            L+=throughput*heldLighting(hitPos,n,waterPlaneNormal,-rd,float3(0,0,0),float3(.02,.02,.02),
                     max(payloadRoughness(),MIN_ROUGH),true,float2(1,1),inWater,waterExt,seed);
             float cosI = clamp(dot(-rd, n), 0.0, 1.0);
             // Seen steeply, water shows mainly what lies under it, and that moves differently from the surface when the
@@ -2432,6 +2449,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // RR guides follow a deterministic ray, independent of the sampled Fresnel branch.
             if (bounce == gvBounce && !rc_update) {
                 gv_normal = n;
+                gv_geoNormal = waterPlaneNormal;
                 // RR guide only: a perfect mirror tells RR to keep every high-frequency sample, grain included.
                 // Water is a smooth dielectric, but its block-material roughness leaked into this guide whenever
                 // the wet film was not at full strength (world.rchit: max(surface.roughness, wet*0.12)). Above
@@ -2462,6 +2480,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                         if (gv_motionUseRefracted) {
                             gv_hitCamRel = gv_motionHitCamRel;
                             gv_normal = refractedNormal;
+                            gv_geoNormal = float3(0.0, 0.0, 0.0);
                             gv_rough = refractedRoughness;
                             gv_specAlb = refractedSpecAlbedo;
                             gv_motionUseRefracted = false;
@@ -2506,6 +2525,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                                     waterPlaneNormal, waterEtaRatio, waterPlaneCos, sqrt(1.0 - waterPlaneSin2))) {
                         gv_hitCamRel = gv_motionHitCamRel;
                         gv_normal = refractedNormal;
+                        gv_geoNormal = float3(0.0, 0.0, 0.0);
                         gv_rough = refractedRoughness;
                         gv_specAlb = refractedSpecAlbedo;
                         gv_motionUseRefracted = false;
@@ -2576,7 +2596,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
         float reliefDepth=asfloat(payload.rayCone);
         uint reliefCameraFlag=bounce==0?PAYLOAD_CAMERA_MISS:0u;
         float sss = payloadSss(); // LabPBR SSS strength (0 when absent)
-        float3 p = hitPos + n * SURF_BIAS;
+        float3 p = hitPos + ng * SURF_BIAS; // origin of the sun ray and of every continuation below
         float3 v = -rd; // view direction (toward the camera / incoming ray)
 
         // Material split. Metals tint F0 by albedo and have no diffuse lobe; dielectrics use a fixed
@@ -2589,6 +2609,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
 
         if (bounce == gvBounce) { // primary-visibility surface: capture the denoiser guide buffers
             gv_normal = n;
+            gv_geoNormal = ng;
             gv_albedo = pbr ? diffAlb : albedo;  // RR diffuse-albedo demodulation target
             gv_rough = rough;
             gv_specAlb = pbr ? rrSpecularAlbedo(F0, rough * rough, dot(n, v)) : float3(0.0, 0.0, 0.0);
@@ -2731,7 +2752,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             // ray starts just outside that shell. Armour keeps its PBR shading, reflections and its own
             // shadows on the world; only this thin band is stepped over.
             const bool armorSkinLit = (payload.flags & 8u) != 0u && (lookSwitches(worldPush.torchControl.w) & LOOK_SWITCH_ARMOR_SKIN_LIT) != 0u;
-            float3 vis = visibility(armorSkinLit ? p + n * 0.12 : p, lightDir, 10000.0);
+            float3 vis = visibility(armorSkinLit ? p + ng * 0.12 : p, lightDir, 10000.0);
             if (bounce == gvBounce) gv_dbgLight.x = max(vis.r, max(vis.g, vis.b));
             // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
             // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
@@ -2823,7 +2844,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
 
         if(pc.debugView==20u && bounce==gvBounce && !gv_dbgShadowSet) {
             gv_dbgShadowSet=true;
-            float3 o=hitPos+n*SURF_BIAS,lpos=worldPush.mainLightPosition.xyz;
+            float3 o=hitPos+ng*SURF_BIAS,lpos=worldPush.mainLightPosition.xyz;
             float len=length(lpos-o);
             if(luminance(worldPush.mainLightColor.xyz)<=0 || len<=0.05) gv_dbgShadow=float3(.15,.15,.15); // no held light
             else {
@@ -2841,7 +2862,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 gv_dbgShadow=float3(owner?1.0:0.0,lit4,blocked && !owner?1.0:0.0);
             }
         }
-        if(bounce-clearInterfaces<2)L+=throughput*heldLighting(hitPos,n,v,diffAlb,F0,rough,pbr,heldHeightVisibility,inWater,waterExt,seed);
+        if(bounce-clearInterfaces<2)L+=throughput*heldLighting(hitPos,n,ng,v,diffAlb,F0,rough,pbr,heldHeightVisibility,inWater,waterExt,seed);
 
         // RIS direct lighting from block emitters: front lobe + SSS backlighting share ONE shadow ray (a light
         // is either in front of n or behind it). SSS only on the surfaces the sun SSS term also serves.
@@ -2856,7 +2877,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
             risRan = r.M > 0.0;
             gv_risStage = 0u; gv_risNan = 0u;
             if (hasRelief && bounce == 0) gv_risSeen = true;
-            float3 risContribution = throughput * shadeReservoir(r, hitPos, n, v, rd, diffAlb, F0, rough, pbr, activeSss);
+            float3 risContribution = throughput * shadeReservoir(r, hitPos, n, ng, v, rd, diffAlb, F0, rough, pbr, activeSss);
             // View 26, camera relief pixel with no block light: show the stage that zeroed it.
             // red = no candidate light, yellow = reservoir weight 0, orange = BRDF/side 0, cyan = shadow ray blocked,
             // purple = contrib 0 after visibility.
@@ -2899,7 +2920,7 @@ float3 tracePath(float3 ro, float3 rd, float primaryConeSpread, inout uint seed)
                 // Start past the hit's own block. A cross plant's second card runs through the same block, so
                 // the back-light ray always crossed it and printed that card's blades onto this one 鈥?the
                 // "second layer of grass". Neighbouring blocks still shadow; only the block's own cards don't.
-                float3 inside = hitPos - n * SURF_BIAS;
+                float3 inside = hitPos - ng * SURF_BIAS;
                 // Push deeper along -n when locating the owning voxel so waving leaves crossing an integer
                 // face (~0.015..0.06 blocks) do not flip into the adjacent air cell, and pad the exit box
                 // by the sway margin so the backlit ray reliably clears the swaying leaf block itself.

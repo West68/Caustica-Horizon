@@ -182,7 +182,7 @@ public struct Payload {
     public uint   flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
-    public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
+    public uint   iorTransmission; // glass/water: packHalf2x16(IOR, transmission); opaque hit: packGeometricNormal
     public uint   rayCone;     // trace input: packHalf2(width,spread); HAS_RELIEF hit output: float depth bits
 };
 
@@ -255,6 +255,24 @@ public static const uint PAYLOAD_HELD_OWNER = 4u;
 // The low half of iorTransmission is a strictly positive IOR. Its unused sign bit tags the
 // separately captured first-person receiver without expanding the cross-stage payload.
 public static const uint FIRST_PERSON_RECEIVER = 0x8000u;
+// Opaque hits have no IOR/transmission, so that lane carries the unperturbed, viewer-oriented geometric normal
+// instead (octahedral: 15 bits x, 16 bits y; bit 15 stays FIRST_PERSON_RECEIVER). Secondary rays must leave along
+// it: an offset along a bump/parallax normal steps through the adjoining wall at inner corners and leaks light.
+// Axis-aligned normals survive exactly. The low 15 bits are never 0, so 0 means "not written".
+public uint packGeometricNormal(float3 n) {
+    float2 o = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1.0e-8);
+    if (n.z < 0.0) o = (1.0 - abs(o.yx)) * float2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
+    o = clamp(o, float2(-1.0), float2(1.0));
+    return uint(int(round(o.x * 16383.0)) + 16384) | (uint(int(round(o.y * 32767.0)) + 32768) << 16u);
+}
+public float3 unpackGeometricNormal(uint bits) {
+    float2 o = float2(float(int(bits & 0x7fffu) - 16384) / 16383.0, float(int(bits >> 16u) - 32768) / 32767.0);
+    float3 n = float3(o, 1.0 - abs(o.x) - abs(o.y));
+    float t = max(-n.z, 0.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
+}
 // Miss-only camera classification; does not change payload storage or hit material semantics.
 public static const uint PAYLOAD_CAMERA_MISS = 128u;
 // Same lane after a HIT: rain exposure; trace state is reset before every new ray.

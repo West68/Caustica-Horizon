@@ -419,6 +419,8 @@
   "caustica.enhanced.itrpTone.tooltip": "Tone curve of the ITRP look. PTGI = ITRP-PTGI default curve; GT = ITRP Alpha's GT (Gran Turismo) curve",
   "caustica.enhanced.itrpTone.0": "PTGI",
   "caustica.enhanced.itrpTone.1": "GT",
+  "caustica.enhanced.param.vignetteEnabled": "ITRP vignette enabled",
+  "caustica.enhanced.param.vignetteEnabled.tooltip": "Turn off to remove ITRP edge darkening completely; centre gain is unified to 1.0x. Applies only when ITRP-PTGI look is enabled",
   "caustica.enhanced.param.vignette": "ITRP vignette",
   "caustica.enhanced.param.vignette.tooltip": "0 = built-in ITRP-PTGI vignette; above 0 uses ITRP Alpha's vignette (VIGNETTE_FALLOFF), higher = darker edges",
   "caustica.enhanced.param.torchG": "ITRP torch colour green",

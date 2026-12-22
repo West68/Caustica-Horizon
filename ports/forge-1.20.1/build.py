@@ -29,6 +29,7 @@ LWJGL_VMA_SHA1 = "ac9dd9738fee486984a965fd7a6f8fe0a6be36f2"  # the copy in the S
 LWJGL_VULKAN_SHA1 = "e35906651a321f80f8b140fde29e35bd0d794601"  # org.lwjgl:lwjgl-vulkan:3.3.4 on Maven Central
 LOW_PRIORITY = 0x00004000
 VERSION = re.search(r"^mod_version=(.+)$", (PROJECT / "gradle.properties").read_text(encoding="utf-8"), re.M).group(1).strip()
+PORT_VERSION = VERSION + os.environ.get("CAUSTICA_PORT_PATCH", "")  # e.g. ".1": a fix of this port only
 
 
 def load(name):
@@ -48,7 +49,9 @@ cache.mkdir(exist_ok=True)
 records = sorted((MAIN / "generated/sources/shaderRecords").rglob("*.java"))
 release = MAIN / f"release/Caustica-Horizon-26.2-fabric-{VERSION}.jar"
 assert records and release.exists(), "build 26.2 first"
-newest_source = max(f.stat().st_mtime for d in ("src/main", "shaders") for f in (PROJECT / d).rglob("*") if f.is_file())
+newest_source = max(f.stat().st_mtime for d in ("src/main", "shaders") for f in (PROJECT / d).rglob("*")
+                    # only shaders, natives and assets are taken from that jar; the extvk classes are compiled here
+                    if f.is_file() and not (f.suffix == ".java" and f.parent.name == "extvk"))
 assert release.stat().st_mtime > newest_source, "the 26.2 build is older than the source; build it first"
 
 # The game and Forge with readable names; made once, as it takes a while.
@@ -166,7 +169,7 @@ license = "LGPL-3.0-or-later"
 
 [[mods]]
 modId = "caustica"
-version = "{VERSION}"
+version = "{PORT_VERSION}"
 displayName = "Caustica Horizon"
 authors = "ComfyFluffy, Ruiwen68"
 description = \'\'\'
@@ -195,7 +198,7 @@ jarjar = {"jars": [{"identifier": {"group": "org.lwjgl", "artifact": "lwjgl-vulk
                     "version": {"range": "[3.3.4,)", "artifactVersion": "3.3.4"},
                     "path": "META-INF/jarjar/lwjgl-vma-3.3.4.jar", "isObfuscated": False}]}
 notice = (ROOT.parent / "LICENSE-LWJGL.txt").read_text(encoding="utf-8")
-jar = out / f"Caustica-Horizon-1.20.1-forge-{VERSION}.jar"
+jar = out / f"Caustica-Horizon-1.20.1-forge-{PORT_VERSION}.jar"
 with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nAutomatic-Module-Name: caustica\r\nMixinConfigs: caustica.mixins.json\r\n\r\n")
     z.writestr("META-INF/mods.toml", toml)

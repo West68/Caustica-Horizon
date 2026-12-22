@@ -63,6 +63,7 @@ public final class RtVideoOptions {
                 section("tone",
                     row(itrpLook(), CausticaConfig.Rt.Look.ITRP),
                     row(itrpTone(), CausticaConfig.Rt.Look.ITRP_TONE),
+                    row(bool("caustica.enhanced.param.vignetteEnabled", CausticaConfig.Rt.Look.VIGNETTE_ENABLED), CausticaConfig.Rt.Look.VIGNETTE_ENABLED),
                     row(scalar("vignette", CausticaConfig.Rt.Look.VIGNETTE, 0f, 1.5f), CausticaConfig.Rt.Look.VIGNETTE),
                     row(bool("caustica.options.rt.aces2", CausticaConfig.Rt.Look.ACES2), CausticaConfig.Rt.Look.ACES2),
                     row(scalar("brightness", CausticaConfig.Rt.Look.BRIGHTNESS, .25f, 2f), CausticaConfig.Rt.Look.BRIGHTNESS),

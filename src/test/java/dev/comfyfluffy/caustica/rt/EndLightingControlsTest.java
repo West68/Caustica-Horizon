@@ -9,7 +9,7 @@ class EndLightingControlsTest {
   assertTrue(s.contains("dimension==2?new Float4(.85649968f,.27635565f,.43593102f,.12f)"));
   assertTrue(s.contains(".60928f*CausticaConfig.Rt.Visuals.END_LIGHT.value()"));
   String raygen=read("shaders/world/world.rgen.slang");
-  assertTrue(raygen.contains("visibility(armorSkinLit ? p + n * 0.12 : p, lightDir, 10000.0)"));
+  assertTrue(raygen.contains("visibility(armorSkinLit ? p + ng * 0.12 : p, lightDir, 10000.0)"));
   assertTrue(raygen.contains("brdf * activeLightRadiance * ndl * vis"));
  }
  @Test void portalSamplesStarLayerAndHasIndependentTerminalEmission()throws Exception {

@@ -285,7 +285,7 @@ public final class RtDisplayPipeline {
             prevViewProj.get(160, push);
             push.putFloat(224, dev.comfyfluffy.caustica.CausticaConfig.Rt.Look.ITRP_TONE.value())
                 .putFloat(228, dev.comfyfluffy.caustica.CausticaConfig.Rt.Look.VIGNETTE.value())
-                .putFloat(232, 0f).putFloat(236, 0f);
+                .putFloat(232, dev.comfyfluffy.caustica.CausticaConfig.Rt.Look.VIGNETTE_ENABLED.value() ? 0f : 1f).putFloat(236, 0f);
             VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VK10.vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
         }

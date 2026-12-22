@@ -332,6 +332,7 @@ EDITS = {
     "rt/material/RtBlockMaterials.java": block_materials,
     "rt/material/RtMaterialRegistry.java": lambda p: pixels(p, 1),
     "rt/terrain/RtTerrain.java": terrain,
+    "rt/terrain/SpriteAlpha.java": lambda p: pixels(p, 1),
     "rt/terrain/RtTerrainMesher.java": mesher,
     "rt/terrain/RtTerrainOmm.java": omm,
     "rt/terrain/RtFluidMesher.java": fluids,

@@ -775,6 +775,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetPacked(payload, material, surface.roughness, surface.metalness,
                 emission, sss, entityVeil ? 1.0 : header.params.z, entityVeil ? 1.0 : header.params.w,
                 (header.features & 32u)!=0u?EMISSION_SOURCE_PORTAL:materialEmissionSource(header, emission));
+        // Before the first-person bit below, which shares this lane.
+        if (material == MATERIAL_OPAQUE) payload.iorTransmission = packGeometricNormal(entityBoundaryNormal);
         // Bit 8 is the dielectric entering flag only for glass/water; opaque character hits reuse it.
         if (material == MATERIAL_OPAQUE && (pr.flags & 4096u) != 0u) payload.flags |= 8u;
         // Entity prim bit 15 (32768, particle rain only on PARTICLE_BIT): preserve cutout alpha-testing
@@ -977,6 +979,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if((pr.flags&TERRAIN_PRIM_FOLIAGE)!=0u && nonSolid && (materialHeader.features&MATERIAL_FEATURE_SPEC)==0u)
         surface.sss=max(surface.sss,.6);
     if(reliefQuery) { payload.albedo=float3(surface.reliefVisibility,surface.reliefVisibility2,surface.reliefDepth); return; } // z: depth the query used (-1 = no relief evaluated)
+    float3 boundaryNormal = n; // flat face, before normal map / parallax / ripples: ray origins leave along it
     n = surface.normal;
     if (surface.displaced) {
         // Parallax moved the material-local UV, so re-read the albedo atlas at the same displaced texel and
@@ -1059,6 +1062,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payloadSetPacked(payload, material, surface.roughness, surface.metalness,
             surface.emission, surface.sss, materialHeader.params.z, materialHeader.params.w,
             materialEmissionSource(materialHeader, surface.emission));
+    if (material == MATERIAL_OPAQUE) payload.iorTransmission = packGeometricNormal(boundaryNormal);
     payload.flags |= uint(round(saturate(1.0-surface.localVisibility)*255.0)) << 8u;
     payload.flags |= uint(round(saturate(1.0-surface.heldVisibility.x)*255.0)) << 16u;
     payload.flags |= uint(round(saturate(1.0-surface.heldVisibility.y)*15.0)) << 24u;

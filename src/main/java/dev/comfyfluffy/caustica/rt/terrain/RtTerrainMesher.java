@@ -600,6 +600,10 @@ final class RtTerrainMesher {
             q.emission = quad.emissive() ? 1f : (state != null ? state.getLightEmission() / 15f : 0f);
             TextureAtlasSprite sprite = spriteFinder.find(quad);
             q.sprite = sprite;
+            // The TRANSLUCENT layer alone does not make a face glass (see SpriteAlpha). Real dielectrics keep it.
+            if (q.translucent && sprite != null && !dev.comfyfluffy.caustica.rt.material.RtMaterials.clearGlass(state)
+                    && !dev.comfyfluffy.caustica.rt.material.RtMaterials.refractive(state, true)
+                    && SpriteAlpha.cutout(sprite.contents())) q.translucent = false;
             // Trust the texture, not only the reported layer: fast/opaque leaves, resource-pack 3D leaf models
             // and grass/redstone overlays arrive as SOLID while their sprite has holes. Without the alpha test
             // the filler colour behind those holes (light green in realistic packs, black in redstone's overlay)

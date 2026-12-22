@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.mixin;
 import com.mojang.blaze3d.platform.Window;
 import dev.comfyfluffy.caustica.extvk.ExtVkWindow;
 import dev.comfyfluffy.caustica.forge.PresentHooks;
+import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -12,10 +13,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Vulkan presenting (present=vulkan): the window gets no OpenGL, the game's context lives in a hidden one. */
 @Mixin(Window.class)
 abstract class PresentWindowMixin {
-    @Inject(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/loading/ImmediateWindowHandler;"
-            + "setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;"
-            + "Ljava/util/function/LongSupplier;)J"))
-    private void caustica$beforeWindow(CallbackInfo ci) {
+    /**
+     * The last window hint (forward compatibility), right before the window is made. Not an {@code @Inject}: Mixin
+     * 0.8.5 allows those in a constructor only at its end. Not the call that makes the window: Embeddium redirects it.
+     */
+    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwWindowHint(II)V", ordinal = 5))
+    private void caustica$beforeWindow(int hint, int value) {
+        GLFW.glfwWindowHint(hint, value);
         PresentHooks.beforeWindow();
     }
 

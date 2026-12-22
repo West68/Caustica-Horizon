@@ -213,7 +213,7 @@ public final class ExtVk {
             }
             boolean full = settings.mode == ExtVkSettings.Mode.CAUSTICA;
             if (full && !fullRenderer) {
-                log.warn("mode=caustica is not available in this game version yet; use mode=test or mode=voxel");
+                log.warn("mode=caustica is not available in this game version yet; use mode=voxel");
                 return;
             }
             if (full) {
@@ -270,14 +270,6 @@ public final class ExtVk {
             int x = (int) Math.floor(cameraX);
             int y = (int) Math.floor(cameraY);
             int z = (int) Math.floor(cameraZ);
-            if (settings.mode == ExtVkSettings.Mode.TEST) {
-                if (!sceneIsCurrent && !renderer.buildingScene()) {
-                    armForFirstFrames();
-                    renderer.setMesh(ExtVkMesh.testScene(x, y - 2, z + 4));
-                    sceneIsCurrent = true;
-                }
-                return;
-            }
             ticksSinceScan++;
             if (cursor < 0 && meshing == null && !renderer.buildingScene()) {
                 boolean moved = !haveCenter || Math.abs(x - centerX) > MOVE_LIMIT || Math.abs(y - centerY) > MOVE_LIMIT

@@ -39,17 +39,6 @@ public final class ExtVkMesh {
         return packed == 0 ? 0x010101 : packed;
     }
 
-    /** A coloured cube standing on a floor; the cube sits on the given block position. */
-    public static ExtVkMesh testScene(int originX, int originY, int originZ) {
-        Builder b = new Builder();
-        int[] colors = {0xE04040, 0x40C040, 0x808080, 0xF0F0F0, 0x4060E0, 0xE0C040};
-        for (int face = 0; face < 6; face++) {
-            b.quad(0, 1, 0, 1, 1, 1, face, colors[face]);
-        }
-        b.quad(-8, 0, -8, 17, 1, 17, 3, 0x707880);
-        return new ExtVkMesh(b, originX, originY, originZ);
-    }
-
     /**
      * Meshes a block grid indexed {@code x + sx * (z + sz * y)}. Faces between a filled and an empty cell are
      * emitted, merged into runs. The sides and bottom of the volume stay open; only its top gets faces, so the

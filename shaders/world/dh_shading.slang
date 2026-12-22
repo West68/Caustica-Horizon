@@ -71,6 +71,7 @@ void shadeDh(inout Payload payload,EntityGeom g,Prim pr){
                 roughness,metalness,emission,0,
                 water?waterHeader.params.z:glass?1.5:1.0,water?waterHeader.params.w:glass?1.0:0.0,
                 emission>0.0?EMISSION_SOURCE_UNIFORM:EMISSION_SOURCE_NONE);
+            if(!water && !glass)payload.iorTransmission=packGeometricNormal(n);
             if((water||glass)&&entering)payload.flags|=PAYLOAD_WATER_ENTERING;
             if(glass)payload.flags|=PAYLOAD_STATIC_GLASS;
             if(water&&top)payload.flags|=PAYLOAD_RAIN_EXPOSED; // far open water also gets rain ripples

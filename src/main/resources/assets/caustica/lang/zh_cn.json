@@ -419,6 +419,8 @@
   "caustica.enhanced.itrpTone.tooltip": "ITRP 画面使用的色调映射曲线。PTGI = ITRP-PTGI 默认曲线；GT = ITRP Alpha 的 GT（Gran Turismo）曲线",
   "caustica.enhanced.itrpTone.0": "PTGI",
   "caustica.enhanced.itrpTone.1": "GT",
+  "caustica.enhanced.param.vignetteEnabled": "ITRP 暗角",
+  "caustica.enhanced.param.vignetteEnabled.tooltip": "关闭后完全移除 ITRP 画面四周暗角，中心亮度统一为 1.0 倍。开启 ITRP-PTGI 色调时生效",
   "caustica.enhanced.param.vignette": "ITRP 暗角强度",
   "caustica.enhanced.param.vignette.tooltip": "0 = ITRP-PTGI 内置暗角；大于 0 时使用 ITRP Alpha 的暗角（VIGNETTE_FALLOFF），数值越大四周越暗",
   "caustica.enhanced.param.torchG": "ITRP 火把颜色·绿",

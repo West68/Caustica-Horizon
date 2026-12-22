@@ -15,7 +15,7 @@ import java.util.TreeSet;
  * ports to other game versions do not need Caustica's main configuration. Off by default.
  */
 public final class ExtVkSettings {
-    public enum Mode { TEST, VOXEL, CAUSTICA }
+    public enum Mode { VOXEL, CAUSTICA }
 
     public enum Display { SPLIT, FULL }
 
@@ -27,10 +27,9 @@ public final class ExtVkSettings {
             # 总开关：true 开启，false 关闭
             enabled=false
 
-            # test：只画一个测试方块，用来检查设备和画面共享
-            # voxel：用周围的方块做光追（纯色，不带贴图）
-            # caustica：完整的 Caustica 光追（只支持 26.2 / 26.3）
-            mode=test
+            # caustica：完整的 Caustica 光追，正常游玩就用它
+            # voxel：用周围的方块做光追（纯色，不带贴图），只用来排查问题
+            mode=caustica
 
             # 单独关掉某个模块，用来找出是哪里出错。多个用英文逗号隔开，留空就是全部开启。只对 caustica 模式有效：
             # entities（实体） dlss（DLSS 光线重建） dh（Distant Horizons） overlay（方块边框、名字等）
@@ -38,7 +37,7 @@ public final class ExtVkSettings {
             # animated-textures（大贴图的动画）
             disable=
 
-            # 下面的选项只对 test 和 voxel 模式有效（validation 对所有模式都有效）
+            # 下面的选项只对 voxel 模式有效（validation 对所有模式都有效）
 
             # split：左边原版，右边光追，方便对比；full：整个画面都用光追
             display=split
@@ -92,11 +91,8 @@ public final class ExtVkSettings {
 
     private ExtVkSettings(Properties p) {
         enabled = Boolean.parseBoolean(text(p, "enabled", "false"));
-        mode = switch (text(p, "mode", "test")) {
-            case "caustica" -> Mode.CAUSTICA;
-            case "voxel" -> Mode.VOXEL;
-            default -> Mode.TEST;
-        };
+        // Anything else is the full renderer too: files of older versions still say mode=test, which is gone.
+        mode = "voxel".equals(text(p, "mode", "caustica")) ? Mode.VOXEL : Mode.CAUSTICA;
         display = "full".equals(text(p, "display", "split")) ? Display.FULL : Display.SPLIT;
         radius = (int) number(p, "radius", 48, 16, 96);
         height = (int) number(p, "height", 32, 8, 64);

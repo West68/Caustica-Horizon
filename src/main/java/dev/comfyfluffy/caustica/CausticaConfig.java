@@ -983,6 +983,8 @@ public final class CausticaConfig {
             public static final FloatSetting TORCH_B=clampedFloat("caustica.rt.look.torchB","look.torch-b",.25f,0f,1f);
             /** ITRP look tone curve: 0 = ITRP-PTGI SEUS (default), 1 = ITRP Alpha GT (Gran Turismo). */
             public static final IntSetting ITRP_TONE=clampedInt("caustica.rt.look.itrpTone","look.itrp-tone",0,0,1);
+            /** Whether the ITRP look vignette is enabled; false disables edge darkening completely (unit 1.0x gain). */
+            public static final BooleanSetting VIGNETTE_ENABLED=bool("caustica.rt.look.vignetteEnabled","look.vignette-enabled",true);
             /** ITRP look vignette: 0 = built-in PTGI vignette, >0 = ITRP Alpha VIGNETTE_FALLOFF. */
             public static final FloatSetting VIGNETTE=clampedFloat("caustica.rt.look.vignette","look.vignette",0f,0f,1.5f);
             /** Caustica (non-ITRP) look view transform: true = upstream ACES 2.0 + default look LMT, false = legacy AgX. */

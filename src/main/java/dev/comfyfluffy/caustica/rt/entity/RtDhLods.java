@@ -22,14 +22,17 @@ public final class RtDhLods {
     // DH keeps generating distant sections for minutes, so a fixed 768 MiB slowly filled an 8 GB card past
     // its budget (DLSS-G eWarnOutOfVRAM, driver paging, FPS sinking over time). Track real headroom instead.
     private static final long MIN_BUDGET=512L*1024*1024, VRAM_RESERVE=768L*1024*1024;
-    private long budget=BUDGET, nextBudgetFrame, growHoldUntil, fgSince=-1;
+    private final DhLodBudget allowance=new DhLodBudget(BUDGET);
+    private long budget=BUDGET, nextBudgetFrame;
     private static final int KEEP=6;
     /** Section builds admitted per frame. 4 was chosen for throughput; 2 halves the BLAS-build spikes that
      *  show up in the frame-time profile, at the cost of the far field filling in over more frames. */
     private static final int BUILDS_PER_FRAME=Integer.getInteger("caustica.rt.dhBuildsPerFrame",2);
     private static final int COMPACTIONS_PER_FRAME=Math.max(1,Integer.getInteger("caustica.rt.dhCompactionsPerFrame",4));
     public static final class Entry {
-        public final DhLodCapture.SectionSnapshot snapshot;
+        /** Replaced only by a re-numbered snapshot of identical geometry (see prepare0). */
+        public DhLodCapture.SectionSnapshot snapshot;
+        private long comparedVersion;
         public final RtBuffer geometry;
         public final RtAccel.PersistentBuild build;
         public boolean pending=true;
@@ -73,7 +76,9 @@ public final class RtDhLods {
     }
     private long bytes,builds,evictions,meshAttempts,budgetRejects;
     // Diagnostics only (no behaviour change): why sections leave or never get built.
-    private long evictBudget,evictUnwanted,replaced,budgetBelowBytes;
+    private long evictBudget,evictUnwanted,replaced,renumbered,budgetBelowBytes;
+    /** This frame: wanted sections without geometry (nothing to build), and wanted ones the budget left out. */
+    private int emptySections,skippedSections;
     private long lastStatsLog;
     private int instances,buildCursor,wantedSections;
     // DH's own OpenGL LOD draw may only be cancelled when this frame's traced picture really contains LODs.
@@ -140,9 +145,6 @@ public final class RtDhLods {
         selectionOrder.apply(snapshots,selectionSignature,x,z);
         if(snapshots.size()>MAX_SECTIONS)snapshots.subList(MAX_SECTIONS,snapshots.size()).clear();
         wantedSections=snapshots.size();
-        if(System.nanoTime()-lastStatsLog>5_000_000_000L){lastStatsLog=System.nanoTime();
-            dev.comfyfluffy.caustica.CausticaMod.LOGGER.info("[DH-RT] {}",stats());
-            logPerf(ctx);}
         Set<Long> wanted=new HashSet<>();for(var s:snapshots)wanted.add(s.pos());
         // Retire obsolete parents only after their requested children can enter the TLAS.
         retryAfter.keySet().retainAll(wanted);
@@ -156,14 +158,22 @@ public final class RtDhLods {
         // sections keep their place up to the full budget, new ones must fit a lower bar (hysteresis), so a
         // standing player's set never changes. Log 2026-11-16: nearer sections evicting farther ones and the
         // freed scratch letting those return made ~20 rebuilds/s at a full budget, seen as LOD flicker.
+        // A section that does not fit is skipped on its own. It used to close admission for everything farther away,
+        // so one dense section (or one waiting to return) left a permanent hole behind it with budget to spare.
         Set<Long> allowed=new HashSet<>();
-        {long cum=0;boolean open=true;long soft=budget-(96L<<20);
-         for(var s:snapshots){if(s.quads().isEmpty())continue;Entry r=cache.get(s.pos());
-             long est=(long)(DhPackedQuads.bytes(s.quads().size())*costRatio);
+        emptySections=skippedSections=0;
+        {long cum=0,soft=DhLodBudget.softLimit(budget),returning=DhLodBudget.returnLimit(budget);
+         for(var s:snapshots){if(s.quads().isEmpty()){emptySections++;continue;}Entry r=cache.get(s.pos());
+             if(r!=null && r.snapshot.version()!=s.version() && r.comparedVersion!=s.version()) {
+                 // DH unloads and reloads sections, which numbers the same geometry anew: keep its BLAS.
+                 r.comparedVersion=s.version();
+                 if(DhLodCapture.sameGeometry(r.snapshot,s)){r.snapshot=s;renumbered++;}
+             }
+             long est=(long)(DhPackedQuads.bytes(s.quads().size())*costRatio());
              if(r!=null){long cost=Math.max(r.geometry.size+r.backing.size,r.snapshot.version()==s.version()?0:est);
-                 if(cum+cost<=budget){cum+=cost;allowed.add(s.pos());}}
-             else if(open && cum+est<=soft && mayReturn(s,x,z)){cum+=est;allowed.add(s.pos());}
-             else open=false;}}
+                 if(cum+cost<=budget){cum+=cost;allowed.add(s.pos());}else skippedSections++;}
+             else if(cum+est<=soft && (mayReturn(s,x,z) || cum+est<=returning)){cum+=est;allowed.add(s.pos());}
+             else skippedSections++;}}
         int attempts=0,quads=0;
         // Heap valve. Every import allocates the packed geometry, a BLAS and its scratch, and a heap that is
         // already near its ceiling turns that into a GC death spiral: the frame time goes to tens of seconds
@@ -210,7 +220,7 @@ public final class RtDhLods {
                     long actual=g.size+pb.backing().size+pb.scratch().size;
                     if(bytes+actual>budget){RtAccel.destroyEntityAccel(pb.accel(),pb.backing());pb.scratch().destroy();g.destroy();budgetRejects++;retryAfter.put(s.pos(),frame+120);continue;}
                     if(e!=null){retire(e,frame);replaced++;}
-                    costRatio=costRatio*0.9+0.1*((double)(g.size+pb.backing().size)/Math.max(1L,required));
+                    buildRatio=buildRatio*0.9+0.1*((double)(g.size+pb.backing().size)/Math.max(1L,required));
                     bytes+=actual;e=new Entry(mesh,g,pb,meshResolution);cache.put(s.pos(),e);builds++;
                     budgetEvicted.remove(s.pos());evictedAtBudget.remove(s.pos());if(meshResolution<wantedResolution)retryAfter.put(s.pos(),frame+120);else retryAfter.remove(s.pos());quads+=n;
                     RtBuffer scratch=pb.scratch();
@@ -227,7 +237,12 @@ public final class RtDhLods {
         for(var s:publication)if(!s.quads().isEmpty() && selected.size()<MAX_SECTIONS){selected.add(cache.get(s.pos()));keep.add(s.pos());}
         for(var s:snapshots)if(s.quads().isEmpty())keep.remove(s.pos());
         for(var it=cache.entrySet().iterator();it.hasNext();) {var e=it.next();if(!keep.contains(e.getKey())){retire(e.getValue(),frame);it.remove();evictUnwanted++;}}
-        instances=selected.size();published=instances>0;return selected;
+        instances=selected.size();published=instances>0;
+        // Last, so the line describes this frame (it used to print the lists right after they were cleared: always 0).
+        if(System.nanoTime()-lastStatsLog>5_000_000_000L){lastStatsLog=System.nanoTime();
+            dev.comfyfluffy.caustica.CausticaMod.LOGGER.info("[DH-RT] {}",stats());
+            logPerf(ctx);}
+        return selected;
     }
     private void refreshBudget(RtContext ctx,long frame) {
         if(frame<nextBudgetFrame)return;
@@ -238,28 +253,26 @@ public final class RtDhLods {
             var memory=org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties.create(pp.get(0));
             var heaps=org.lwjgl.util.vma.VmaBudget.calloc(VK_MAX_MEMORY_HEAPS,stack);
             org.lwjgl.util.vma.Vma.vmaGetHeapBudgets(ctx.vma(),heaps);
-            long free=Long.MAX_VALUE;
+            long free=Long.MAX_VALUE,usage=0;
             for(int i=0;i<memory.memoryHeapCount();i++)
-                if((memory.memoryHeaps(i).flags()&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)!=0)
-                    free=Math.min(free,heaps.get(i).budget()-heaps.get(i).usage());
+                if((memory.memoryHeaps(i).flags()&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)!=0) {
+                    long room=heaps.get(i).budget()-heaps.get(i).usage();
+                    if(room<free){free=room;usage=heaps.get(i).usage();}
+                }
             if(free==Long.MAX_VALUE)return;
             // Frame generation allocates its own history after we size this budget; leave it room or DLSS-G
             // reports over-budget and the driver starts paging (FPS drop) on 8 GB cards.
-            // The extra frame-generation reserve only matters until DLSS-G has allocated its history. Once it runs,
-            // that memory is already in the heap usage above, so keeping the reserve counted it twice and pinned the
+            // The extra frame-generation reserve only matters until DLSS-G has allocated its history. What it has
+            // allocated is already in the heap usage above; reserving it as well counted it twice and pinned the
             // LOD budget at its 256 MB floor (log 2026-11-14: ~240 of ~410 wanted sections fit; the rest swapped).
-            boolean fgPending=CausticaConfig.Rt.Fg.ENABLED.value() && (fgSince<0 || frame-fgSince<1200);
-            if(CausticaConfig.Rt.Fg.ENABLED.value()){if(fgSince<0)fgSince=frame;}else fgSince=-1;
-            long reserve=VRAM_RESERVE+(fgPending?(512L<<20):0L);
-            long target=Math.max(MIN_BUDGET-(CausticaConfig.Rt.Fg.ENABLED.value()?(256L<<20):0L),Math.min(MAX_BUDGET,bytes+free-reserve));
-            // Shrink at once under pressure, grow slowly: a budget that follows every transient allocation
-            // built sections only to evict them a second later (thousands of wasted BLAS builds).
-            // Small dips (<32 MB) are allocation jitter: following them evicted sections every refresh.
-            // Log 2026-11-14: the budget sawed 256->288->320->256 MB every ~15 s. Each step up was filled with
-            // builds, whose transient driver memory then pushed the target back down and evicted ~100 sections
-            // (the flicker). After any shrink hold the budget for ~30 s, and grow only into clear headroom.
-            if(target<budget-(32L<<20)){budget=target;growHoldUntil=frame+1800;}
-            else if(frame>=growHoldUntil && target>budget+(64L<<20))budget=Math.min(target-(32L<<20),budget+(64L<<20));
+            boolean fg=CausticaConfig.Rt.Fg.ENABLED.value();
+            long reserve=VRAM_RESERVE+allowance.frameGenerationReserve(fg,usage-bytes,frame);
+            long target=Math.max(MIN_BUDGET-(fg?(256L<<20):0L),Math.min(MAX_BUDGET,bytes+free-reserve));
+            // Shrink and growth pacing (confirmation, hold after a drop, 32/64 MB dead bands): DhLodBudget.
+            // Log 2026-11-14: following every reading sawed the budget 256->320->256 MB every ~15 s and evicted
+            // ~100 sections each time (the flicker).
+            nextBudgetFrame=allowance.refresh(target,frame);
+            budget=allowance.budget();
         }
     }
     private static double distance(DhLodCapture.SectionSnapshot s,double x,double z) {
@@ -284,12 +297,12 @@ public final class RtDhLods {
             RtAccel.PersistentBuild c;
             try{c=RtAccel.prepareDhCompaction(ctx,e.accel,"DH rectangle BLAS");}
             catch(Throwable t){dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn("[DH-RT] compaction skipped: {}",t.toString());continue;}
-            if(c==null)continue;
+            if(c==null){settle(e,e.backing.size);continue;}
             started++;compactions.add(c.op());
             var oldAccel=e.accel;var oldBacking=e.backing;
             e.accel=c.accel();e.backing=c.backing();
             bytes+=c.backing().size;releasing+=oldBacking.size;compacted++;compactSaved+=oldBacking.size-c.backing().size;
-            costRatio=costRatio*0.9+0.1*((double)(e.geometry.size+c.backing().size)/Math.max(1L,e.geometry.size));
+            settle(e,c.backing().size);
             retired.add(new Retired(frame+KEEP,()->{RtAccel.destroyEntityAccel(oldAccel,oldBacking);bytes-=oldBacking.size;releasing-=oldBacking.size;}));
         }
     }
@@ -307,7 +320,14 @@ public final class RtDhLods {
     }
     /** Bytes already retired but not yet returned (they come back KEEP frames after retirement). */
     private long releasing;
-    private double costRatio=3.0;
+    // Resident bytes per byte of packed quads: as built, and as it stays after compaction (0 = none measured yet).
+    // One average over both samples made every estimate too high for the settled cache and too low for a new build.
+    private double buildRatio=3.0,settledRatio;
+    private double costRatio(){return settledRatio>0?settledRatio:buildRatio;}
+    private void settle(Entry e,long backing) {
+        double sample=(double)(e.geometry.size+backing)/Math.max(1L,DhPackedQuads.bytes(e.snapshot.quads().size()));
+        settledRatio=settledRatio>0?settledRatio*0.9+0.1*sample:sample;
+    }
     /** Free room for an admitted section by evicting only residents outside the admitted set, farthest first. */
     private void evictOutside(Set<Long> allowed,DhLodCapture.SectionSnapshot s,long need,double x,double z,long frame) {
         for(int evicted=0;bytes-releasing+need>budget && evicted<16;evicted++) {
@@ -344,8 +364,8 @@ public final class RtDhLods {
         if(executor.completedGraphicsValue()<executor.latestGraphicsUseValue())return;
         shutdown();DhLodCapture.clear();
     }
-    public String stats(){return "rawInstances="+selected.stream().filter(e->e.resolution==64).count()+" instances="+instances+" wanted="+wantedSections+" resident="+cache.size()+" bytes="+bytes+" builds="+builds+" evictions="+evictions+" meshAttempts="+meshAttempts+" budgetRejects="+budgetRejects+" budget="+budget
-        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" framesOverBudget="+budgetBelowBytes+" compacted="+compacted+" compactSavedMB="+(compactSaved>>20)
+    public String stats(){return "rawInstances="+selected.stream().filter(e->e.resolution==64).count()+" instances="+instances+" wanted="+wantedSections+" empty="+emptySections+" skipped="+skippedSections+" resident="+cache.size()+" bytes="+bytes+" builds="+builds+" evictions="+evictions+" meshAttempts="+meshAttempts+" budgetRejects="+budgetRejects+" budget="+budget
+        +" evictBudget="+evictBudget+" evictUnwanted="+evictUnwanted+" replaced="+replaced+" renumbered="+renumbered+" framesOverBudget="+budgetBelowBytes+" compacted="+compacted+" compactSavedMB="+(compactSaved>>20)
         +" published="+published+" glSkips="+glDrawsSkipped+" glAllowed="+glDrawsAllowed+" capture["+DhLodCapture.stats()+"]";}
     private long lastFrameNs,perfFrames,perfSum,perfMax,perfHitch;
     /** Diagnostics: frame pacing, VRAM heap, terrain size, server tick and Java heap every 5 s. */
